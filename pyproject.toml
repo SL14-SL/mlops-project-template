@@ -25,6 +25,14 @@ dev = [
     "ruff>=0.12",
 ]
 
+[tool.uv]
+constraint-dependencies = [
+    # Exclude a release without compatible Linux x86_64 distributions.
+    "wcwidth!=0.9.6",
+    # Require the security fix for CVE-2026-140095.
+    "semver>=3.1.3",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
