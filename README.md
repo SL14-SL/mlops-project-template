@@ -4,7 +4,6 @@
 [![Security](https://github.com/SL14-SL/mlops-project-template/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/SL14-SL/mlops-project-template/actions/workflows/security.yml)
 [![Python](https://img.shields.io/badge/Python-3.12-blue)](https://www.python.org/)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED)](https://docs.docker.com/compose/)
-[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 A reusable, configurable MLOps foundation for production-oriented
 classification and time series forecasting systems.
@@ -436,6 +435,14 @@ the resulting application for production use.
 Both reference implementations contain domain-specific models,
 operational workflows and separate validation evidence.
 
-## License
+## Usage
 
-This project is available under the [MIT License](LICENSE).
+This repository is provided for portfolio, demonstration
+and evaluation purposes.
+
+Local execution for technical evaluation is permitted.
+
+Commercial use, redistribution and incorporation into
+third-party products require prior written permission,
+except where otherwise permitted by applicable law
+or existing license rights.
