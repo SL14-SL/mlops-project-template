@@ -1,389 +1,441 @@
 # Reusable MLOps Project Template
 
-Reusable Copier template for production-oriented classification and
-time-series forecasting projects.
+[![Template CI](https://github.com/SL14-SL/mlops-project-template/actions/workflows/template-ci.yml/badge.svg?branch=main)](https://github.com/SL14-SL/mlops-project-template/actions/workflows/template-ci.yml)
+[![Security](https://github.com/SL14-SL/mlops-project-template/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/SL14-SL/mlops-project-template/actions/workflows/security.yml)
+[![Python](https://img.shields.io/badge/Python-3.12-blue)](https://www.python.org/)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED)](https://docs.docker.com/compose/)
+[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-The template provides a shared MLOps foundation while keeping data,
-feature engineering, training and business logic project-specific.
+A reusable, configurable MLOps foundation for production-oriented
+classification and time series forecasting systems.
 
-## Quick start
+Generate projects with different implementation scopes and cloud providers
+while maintaining consistent model serving, deployment, monitoring and
+lifecycle management.
 
-Generate a new project directly from the latest reviewed template release:
+## Business Value
 
-```bash
-uvx copier copy \
-  --trust \
-  --vcs-ref v1.2.0 \
-  https://github.com/SL14-SL/mlops-project-template.git \
-  my-mlops-project
-```
-
-Copier will prompt for the project name, repository slug, task type,
-project tier, cloud provider (`gcp` or `aws`), Python version and author information.
-
-Use a tagged release for real projects. The `main` branch may contain
-changes intended for the next template release.
-
-## Cloud selection
-
-Version 1.2.0 includes an explicit `cloud_provider` choice, defaulting to
-`gcp` for existing Copier answers. Generate an AWS project from the tagged release:
-
-```bash
-uvx copier copy --defaults --vcs-ref v1.2.0 --data cloud_provider=aws \
-  --data task_type=forecasting --data project_tier=end_to_end \
-  https://github.com/SL14-SL/mlops-project-template.git my-aws-project
-```
-
-The CI matrix covers two task types, three tiers and two clouds (12 variants).
-The API tier stays local and does not provision cloud resources. Deployment adds
-only the selected provider's infrastructure and workflows. The AWS end-to-end tier
-adds Fargate training, shared registry/promotion, portable releases, service refresh,
-rollback and optional managed MLflow with RDS/S3. Project-specific adapters remain
-required; generation does not train a usable business model.
-
-Generic retraining uses project-produced evidence with timestamp freshness,
-cooldown and duplicate-observation guards. A project must supply monitoring signals
-and its own data/feature/training implementation. The verified forecasting demo is
-a reference implementation, not bundled training data or proof of every generated variant.
-
-Changing the provider of an existing deployed project is an infrastructure migration.
-Review Copier's diff and preserve the old Terraform state; do not switch providers
-and assume resources or datasets migrate automatically.
-
-## Supported project types
-
-The template currently supports:
-
-- classification
-- forecasting
-
-Both variants share the same operational structure but generate
-task-specific request schemas, serving bundles, validation policies and
-prediction services.
-
-## Included components
-
-Generated projects include:
-
-- Python package using a `src` layout
-- uv dependency management
-- environment-specific YAML configuration
-- local, Google Cloud Storage and Amazon S3 support
-- immutable serving-release manifests
-- active-release pointers and rollback support
-- MLflow model loading
-- thread-safe model management
-- task-specific serving bundles
-- FastAPI inference API
-- API-key authentication
-- health and readiness endpoints
-- request IDs and safe API errors
-- Prometheus metrics
-- privacy-safe prediction event logging
-- Docker and Docker Compose
-- common Makefile commands
-- GitHub Actions CI
-- unit and integration tests
-
-Local serving-release pointer updates use atomic file replacement and a
-file lock to serialize activations across processes. GCS activations use
-generation preconditions to detect concurrent pointer changes and report
-a conflict instead of overwriting a newer activation.
-
-Local behavior and simulated GCS conflicts are covered by automated tests.
-Validation against a real GCS bucket remains pending.
-
-## Template boundaries
-
-The template intentionally separates reusable infrastructure from
-project-specific machine-learning logic.
-
-| Shared template component | Project-specific implementation |
+| Benefit | Practical value |
 |---|---|
-| Configuration loading | Dataset locations and source credentials |
-| Storage abstraction | Dataset-specific storage layout |
-| Release manifests | Required model artifacts |
-| Model loading | Model framework and serialization format |
-| Serving lifecycle | Feature preparation |
-| Model manager | Training algorithm |
-| FastAPI application | Prediction request fields |
-| Authentication | Prediction response fields |
-| Metrics middleware | Business metrics |
-| Docker and CI | Cloud project and deployment settings |
+| Faster project delivery | Reuse tested infrastructure instead of rebuilding common components. |
+| Flexible implementation scope | Start with a model API and extend it into an end-to-end MLOps system. |
+| Controlled model releases | Publish validated artifacts and switch between consistent model versions. |
+| Maintainable systems | Apply versioned template improvements while preserving custom implementations. |
+| Cloud flexibility | Generate AWS or Google Cloud infrastructure with local development support. |
 
-The following components must normally be implemented or adapted after
-generating a project:
+## Project Configuration
 
-- raw-data ingestion
-- dataset validation rules
-- feature engineering
-- train/validation/test splitting
-- model training
-- hyperparameter tuning
-- model evaluation
-- business-specific prediction mapping
-- performance and drift thresholds
-- retraining rules
-- cloud resource identifiers
-- project documentation
+Three independent configuration choices define the generated project.
 
-## Optional AWS support
+| Configuration | Options |
+|---|---|
+| Task type | Classification, time series forecasting |
+| Project tier | API, deployment, end-to-end |
+| Cloud provider | Google Cloud, AWS |
 
-Generated projects support S3 storage and optional AWS-enabled API images.
-Deployment and end-to-end tiers also include Terraform configuration for
-ECS/Fargate serving through an API Gateway HTTPS endpoint.
+All twelve combinations are covered by automated template CI.
 
-AWS-enabled containers are tested in CI. The generated AWS infrastructure
-is validated with Terraform but has not been verified end to end on AWS.
-The end-to-end tier additionally provides isolated training, Fargate S3
-transport, and SageMaker request generation. Fargate training was verified on AWS with a generated forecasting project
-and synthetic data. SageMaker execution and the generated API deployment
-remain unverified.
+### Project Types
 
-See the [generated AWS deployment guide](template/docs/aws-deployment.md.jinja).
-See the [Fargate training verification](docs/aws-training-verification.md)
-for test scope, screenshots and cleanup evidence.
+Both task types share the same operational architecture.
 
-## Stability and compatibility
+| Classification | Time Series Forecasting |
+|---|---|
+| Classification-specific request and response contracts | Domain-independent forecasting contracts |
+| Classification serving bundles | Forecasting serving bundles |
+| Probability and decision threshold handling | Configurable forecasting horizons |
+| Classification evaluation interfaces | Forecasting evaluation interfaces |
 
-Starting with version 1.0.0, documented public interfaces follow the
-[stability and compatibility policy](STABILITY.md).
+Forecasting supports arbitrary numeric targets without prescribing a
+particular domain, entity structure or data frequency.
 
-AWS Terraform deployment remains experimental. Generated AWS-enabled
-containers are tested, while the generated infrastructure has not been
-verified end to end on AWS.
+### Project Tiers
 
-## Requirements
+Each tier extends the previous one.
 
-Using the template requires:
+| Capability | API | Deployment | End-to-End |
+|---|:---:|:---:|:---:|
+| FastAPI model serving | Yes | Yes | Yes |
+| Authentication and health checks | Yes | Yes | Yes |
+| Serving releases and model management | Yes | Yes | Yes |
+| Operational metrics and prediction logging | Yes | Yes | Yes |
+| Docker and automated tests | Yes | Yes | Yes |
+| Cloud infrastructure and deployment workflows | — | Yes | Yes |
+| Monitoring stack and deployment rollback | — | Yes | Yes |
+| Training and evaluation interfaces | — | — | Yes |
+| Prefect orchestration | — | — | Yes |
+| MLflow tracking and registry lifecycle | — | — | Yes |
+| Quality-gated model promotion | — | — | Yes |
+| Evidence-driven retraining | — | — | Yes |
 
-- Python 3.12
-- uv
-- Copier
-- GNU Make
-- Docker
-- Docker Compose
+The API tier remains local. The deployment tier serves existing models
+without requiring a training pipeline. The end-to-end tier adds reusable
+model lifecycle components and project-specific extension interfaces.
 
-Local template development uses:
+## Features
 
-- Python 3.12.9
-- uv 0.12.13
+### Model Serving and Release Management
 
-Install and synchronize the template development environment:
+- Task-specific prediction contracts and API-key authentication.
+- Separate liveness and model readiness endpoints.
+- MLflow model loading and thread-safe model management.
+- Immutable serving releases with checksum-validated artifacts.
+- Active-release pointers, controlled reloads and release rollback.
+- Local atomic pointer updates and conditional cloud pointer updates.
+- Portable model publication.
 
-```bash
-uv sync
+Self-contained MLflow models can be served without a running tracking server.
+
+### Monitoring and Reliability
+
+- Prometheus-compatible API and prediction metrics.
+- Privacy-safe technical prediction event logging.
+- Grafana dashboards and Alertmanager in cloud-enabled tiers.
+- Availability, latency, error-rate and SLO monitoring.
+- Delayed-label performance monitoring and drift extension interfaces.
+
+### Model Lifecycle
+
+The end-to-end tier provides:
+
+- Training and evaluation contracts.
+- Prefect orchestration and MLflow experiment tracking.
+- Registry integration and configurable promotion policies.
+- Challenger and Champion model management.
+- Evidence-driven retraining with freshness, cooldown and duplicate guards.
+- Structured lifecycle events and optional webhook notifications.
+
+### Engineering and Security
+
+- Environment-specific configuration and storage abstraction.
+- Docker, dependency management and automated application tests.
+- Isolated model-serving container smoke tests.
+- GitHub Actions, dependency auditing and Trivy security scans.
+- Versioned Copier releases and update compatibility checks.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    T[MLOps Project Template] --> C[Copier Configuration]
+
+    C --> M[Classification or Forecasting]
+    C --> S[API / Deployment / End-to-End]
+    C --> P[AWS or GCP]
+
+    M --> G[Generated Project]
+    S --> G
+    P --> G
+
+    G --> R[Reusable MLOps Components]
+    G --> A[Project-Specific Implementation]
+
+    R --> V[Integrated ML System]
+    A --> V
+    V --> Q[Testing and Deployment]
+
+    T --> U[Versioned Template Updates]
+    U --> G
+
+    classDef infrastructure fill:#E8F0ED,stroke:#8BA99E,color:#123B35
+    classDef automation fill:#D8F3E8,stroke:#00866E,color:#123B35
+    classDef success fill:#00866E,stroke:#006B58,color:#FFFFFF
+    classDef pending fill:#FFF2D6,stroke:#C9A04A,color:#70591E
+
+    class T,M,S,P,R infrastructure
+    class C,G,U,Q automation
+    class A pending
+    class V success
+
+    linkStyle default stroke:#8BA99E,stroke-width:1.5px
 ```
 
-## Generate a classification project
+Copier renders source code, configuration, dependencies, tests,
+infrastructure and technical documentation for the selected project scope.
 
-From a local clone of this repository:
+Generated projects are independent repositories.
+
+## Cloud Providers
+
+Deployment and end-to-end projects include infrastructure for the
+selected provider.
+
+| Capability | Google Cloud | AWS |
+|---|---|---|
+| Model serving | Cloud Run | ECS/Fargate |
+| Object storage | Google Cloud Storage | Amazon S3 |
+| Container registry | Artifact Registry | Amazon ECR |
+| Secrets | Secret Manager | AWS Secrets Manager |
+| GitHub authentication | Workload Identity Federation | OpenID Connect |
+| Infrastructure | Terraform | Terraform |
+| Application rollback | Cloud Run revisions | API image rollback |
+| Model management | Portable serving releases | Portable serving releases |
+
+The AWS end-to-end tier additionally supports Fargate lifecycle execution,
+registry promotion, API service refresh, optional managed MLflow with
+RDS PostgreSQL and S3, and isolated training utilities.
+
+SageMaker request generation is supported; cloud execution remains unverified.
+
+The generated GCP infrastructure does not provision managed tracking,
+central orchestration or cloud training services.
+
+## Technology Stack
+
+| Area | Technologies |
+|---|---|
+| Generation | Copier, Jinja |
+| Language and dependencies | Python 3.12, uv |
+| API | FastAPI, Uvicorn, Pydantic |
+| Data and storage | pandas, PyArrow, fsspec, gcsfs, optional boto3 and s3fs |
+| Model serving and tracking | MLflow |
+| Orchestration | Prefect |
+| Monitoring | Prometheus, Grafana, Alertmanager |
+| Containers | Docker, Docker Compose |
+| Infrastructure | Terraform, Google Cloud, AWS |
+| CI/CD | GitHub Actions |
+| Testing and security | pytest, Ruff, pip-audit, Trivy, Dependabot |
+
+Generated components depend on the selected project tier and provider.
+
+## Quick Start
+
+Requirements: Python 3.12, uv, GNU Make, Docker and Docker Compose.
+
+### 1. Generate a Project
+
+Use a reviewed template release:
 
 ```bash
-uv run copier copy --defaults \
-  --data project_name="Customer Churn Prediction" \
-  --data project_slug="customer-churn-prediction" \
-  --data task_type="classification" \
-  . \
-  generated/customer-churn-prediction
+uvx --from "copier>=9,<10" copier copy \
+    --vcs-ref v1.2.0 \
+    https://github.com/SL14-SL/mlops-project-template.git \
+    my-mlops-project
 ```
 
-Initialize and validate the generated project:
+Copier prompts for the project name, slug, description, task type,
+tier, cloud provider, Python version and author information.
+
+Alternatively, provide configuration values directly:
 
 ```bash
-cd generated/customer-churn-prediction
+uvx --from "copier>=9,<10" copier copy \
+    --defaults \
+    --vcs-ref v1.2.0 \
+    --data project_name="Example Forecasting Project" \
+    --data project_slug=example-forecasting \
+    --data task_type=forecasting \
+    --data project_tier=end_to_end \
+    --data cloud_provider=aws \
+    https://github.com/SL14-SL/mlops-project-template.git \
+    example-forecasting
+```
+
+Use tagged releases for real projects. The `main` branch may contain
+changes intended for the next release.
+
+### 2. Initialize the Project
+
+```bash
+cd my-mlops-project
 
 cp .env.example .env
 
 make sync
 make check
+```
+
+Review the local environment configuration and API key.
+
+The initial synchronization creates `uv.lock`. Commit the generated
+lock file before running CI or building production images.
+
+### 3. Start the API
+
+```bash
 make api-config
-```
-
-## Generate a forecasting project
-
-From a local clone of this repository:
-
-```bash
-uv run copier copy --defaults \
-  --data project_name="Sales Forecasting" \
-  --data project_slug="sales-forecasting" \
-  --data task_type="forecasting" \
-  . \
-  generated/sales-forecasting
-```
-
-Initialize and validate the generated project:
-
-```bash
-cd generated/sales-forecasting
-
-cp .env.example .env
-
-make sync
-make check
-make api-config
-```
-
-## Run a generated API
-
-Inside a generated project:
-
-```bash
 make api-rebuild
-```
-
-Check its status:
-
-```bash
 make api-ps
+
+curl --fail --show-error --retry 30 --retry-delay 2 \
+    --retry-connrefused http://localhost:8000/livez
 ```
 
-Test liveness:
+| Endpoint | Purpose |
+|---|---|
+| `/docs` | Interactive API documentation |
+| `/livez` | Application health |
+| `/readyz` | Model readiness |
+| `/metrics` | Operational metrics |
 
-```bash
-curl \
-  --fail \
-  --show-error \
-  --retry 30 \
-  --retry-delay 2 \
-  --retry-connrefused \
-  http://localhost:8000/livez
-```
+Liveness returns HTTP 200 when the API is running.
+Readiness returns HTTP 503 until a valid serving release is available.
 
-Stop the stack:
+Configure another `API_PORT` in `.env` if port 8000 is occupied.
+
+Stop the local API:
 
 ```bash
 make api-down
 ```
 
-If port 8000 is already in use, change `API_PORT` in the generated
-project's `.env` file.
-
-## Repository structure
-
-```text
-.
-├── .github
-│   └── workflows
-│       └── template-ci.yml
-├── template
-│   ├── .github
-│   │   └── workflows
-│   │       └── ci.yml
-│   ├── configs
-│   ├── src
-│   │   └── {{ package_name }}
-│   ├── tests
-│   ├── Dockerfile.jinja
-│   ├── Makefile
-│   ├── README.md.jinja
-│   ├── compose.yaml.jinja
-│   └── pyproject.toml.jinja
-├── copier.yml
-├── pyproject.toml
-└── uv.lock
-```
-
-The two CI workflows serve different purposes:
-
-- `.github/workflows/template-ci.yml` tests the Copier template itself.
-- `template/.github/workflows/ci.yml` is included in generated projects.
-
-## Reference implementations
-
-Two public reference projects demonstrate how the generated foundation
-can be extended with project-specific machine-learning logic:
-
-- [Time Series Forecasting MLOps Blueprint](https://github.com/SL14-SL/mlops-sales-forecasting)
-- [Classification & Decisioning MLOps Blueprint](https://github.com/SL14-SL/mlops-churn-prediction)
-
-These projects include domain-specific data pipelines, feature
-engineering, training, monitoring, retraining and operational
-documentation built on top of the shared template architecture.
-
-## Development workflow
-
-When changing a shared component:
-
-1. Modify the source under `template/`.
-2. Add or update the corresponding template tests.
-3. Generate a fresh classification project.
-4. Run Ruff and pytest.
-5. Generate a fresh forecasting project.
-6. Run Ruff and pytest.
-7. Validate Docker Compose.
-8. Start at least one generated API container.
-9. Commit only the template source, not generated test projects.
-
-A typical validation sequence is:
+### 4. Verify Model Serving
 
 ```bash
-uv run copier copy --defaults \
-  --vcs-ref HEAD \
-  --data project_name="Classification Template Test" \
-  --data project_slug="classification-template-test" \
-  --data task_type="classification" \
-  . \
-  generated/classification-template-test
+make smoke-test
 ```
+
+The isolated smoke test prepares a deterministic MLflow model and
+serving release, then verifies container startup, model readiness,
+authenticated predictions, ordering and invalid input handling.
+
+No business-specific model or external MLflow and Prefect servers
+are required.
+
+## Validation Results
+
+All twelve task/tier/provider combinations are covered by successful
+automated validation, including project generation, application tests,
+Terraform validation, container builds, security scans and template
+update compatibility.
+
+Isolated Fargate training has also been verified on AWS using a
+generated forecasting project.
+
+![AWS Fargate training verification](docs/images/aws-template-training-task.png)
+
+Complete generated AWS and GCP deployments require separate live
+verification. The reference implementations provide additional,
+independent cloud deployment evidence.
+
+See [Validation and Verification](docs/validation.md) for detailed
+coverage, cloud evidence and verification boundaries.
+
+## Repository Structure
+
+| Location | Purpose |
+|---|---|
+| `copier.yml` | Configuration and conditional project generation |
+| `template/` | Generated source code, infrastructure, tests and documentation |
+| `scripts/` | Template validation and compatibility tools |
+| `.github/workflows/` | Template CI and security workflows |
+| `docs/` | Verification evidence |
+
+Template CI validates the generation matrix and shared foundation.
+Generated project CI validates the individual application.
+
+## Template Development
 
 ```bash
-cd generated/classification-template-test
+git clone https://github.com/SL14-SL/mlops-project-template.git
 
-cp .env.example .env
+cd mlops-project-template
 
-make sync
-make check
-make api-config
+uv sync --locked
 ```
 
-Generated test projects under `generated/` are disposable and can be
-deleted after validation.
-
-## Copier updates
-
-Generated projects should retain their Copier answers file so that later
-template updates can be reviewed and applied with:
+Generate a local test project from the committed template:
 
 ```bash
-copier update
+uv run --locked copier copy \
+    --defaults \
+    --vcs-ref HEAD \
+    --data project_name="Classification Template Test" \
+    --data project_slug=classification-template-test \
+    --data task_type=classification \
+    --data project_tier=api \
+    --data cloud_provider=gcp \
+    . \
+    generated/classification-template-test
 ```
 
-Before applying a template update to a real project:
+Initialize the generated project using the Quick Start procedure.
 
-1. Commit or stash all project changes.
-2. Use a dedicated update branch.
-3. Run `copier update`.
-4. Review every generated diff.
-5. Resolve conflicts without overwriting project-specific logic.
-6. Run the complete project test suite.
+Validate the complete provider/tier matrix:
+
+```bash
+uv run python scripts/verify_cloud_matrix.py --tests
+```
+
+Generated test projects under `generated/` are disposable and must
+not be committed.
+
+## Template Updates
+
+Generated projects retain their template configuration and version
+in `.copier-answers.yml`.
+
+Apply updates on a dedicated branch:
+
+```bash
+git switch -c chore/template-update
+
+uvx --from "copier>=9,<10" copier update --vcs-ref vX.Y.Z
+```
+
+Replace `vX.Y.Z` with the intended reviewed release.
+
+Resolve conflicts, review dependency changes and run project validation
+before merging.
+
+Tier changes, task changes and cloud-provider switches require deliberate
+migration. Template updates do not directly deploy infrastructure.
+
+See the [template update guide](template/docs/template-updates.md.jinja)
+and [stability policy](STABILITY.md).
+
+## Documentation
+
+### Template Documentation
+
+| Document | Content |
+|---|---|
+| [Validation and Verification](docs/validation.md) | Automated checks, cloud evidence and limitations |
+| [Stability and Compatibility](STABILITY.md) | Stable contracts and migration expectations |
+| [Changelog](CHANGELOG.md) | Release history |
+
+### Generated Documentation
+
+| Document | Availability |
+|---|---|
+| [Template Updates](template/docs/template-updates.md.jinja) | All projects |
+| [Forecasting Contract](template/docs/forecasting-contract.md) | Forecasting |
+| [AWS Deployment](template/docs/aws-deployment.md.jinja) | AWS deployment and end-to-end |
+| [AWS Teardown](template/docs/aws-teardown.md.jinja) | AWS deployment and end-to-end |
+| [AWS Model Lifecycle](template/docs/aws-lifecycle.md.jinja) | AWS end-to-end |
+| [Google Cloud Deployment](template/docs/gcp-deployment.md.jinja) | GCP deployment and end-to-end |
+| [Google Cloud Teardown](template/docs/gcp-teardown.md.jinja) | GCP deployment and end-to-end |
+| [Operations Runbook](template/docs/operations-runbook.md.jinja) | Deployment and end-to-end |
+
+Copier renders the applicable template sources into project documentation.
+
+## Scope and Limitations
+
+The template provides reusable engineering components, not a trained
+business model.
+
+Each project requires its own data ingestion, feature engineering,
+model adapters, evaluation criteria and business logic.
+
+Cloud deployment additionally requires account-specific permissions,
+networking, security, cost and operational validation.
+
+AWS Terraform deployment remains experimental under the current
+stability policy.
+
+Project generation does not provision cloud infrastructure or certify
+the resulting application for production use.
+
+## Related Projects
+
+| Project | Focus |
+|---|---|
+| [Time Series Forecasting MLOps Blueprint](https://github.com/SL14-SL/mlops-sales-forecasting) | Forecasting, drift monitoring, controlled adaptation and AWS/GCP deployment |
+| [Classification & Decisioning MLOps Blueprint](https://github.com/SL14-SL/mlops-churn-prediction) | Classification, decision policies, delayed-label monitoring and controlled retraining |
+
+Both reference implementations contain domain-specific models,
+operational workflows and separate validation evidence.
 
 ## License
 
 This project is available under the [MIT License](LICENSE).
-
-## Project tiers
-
-Select `project_tier` independently from `task_type`:
-
-| Tier | Scope |
-| --- | --- |
-| `api` | Serving bundles, FastAPI, authentication, health, metrics, Docker and tests |
-| `deployment` | API plus Terraform, Cloud Run deployment/rollback and monitoring stack |
-| `end_to_end` | Deployment plus training interfaces, Prefect, tracking, registry and promotion |
-
-Existing projects without this answer default to `end_to_end`. Project-specific
-data ingestion, feature engineering, training and retraining policy still require
-implementation; selecting the full tier does not implement a business use case.
-
-MLflow remains an inference dependency in all tiers. The MLflow server Compose
-service and Prefect are generated only for `end_to_end`. API projects consume
-prepared serving releases. Deployment projects can export existing releases
-without importing training or promotion modules.
-
-To upgrade a generated project, commit its current state and run
-`copier update --defaults --data project_tier=deployment` (or `end_to_end`).
-Review the diff and regenerate the dependency lock before committing. Downgrades
-can remove generated files; migrate custom code before changing to a smaller tier.

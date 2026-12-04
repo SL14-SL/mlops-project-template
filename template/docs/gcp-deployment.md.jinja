@@ -1,0 +1,475 @@
+# Google Cloud Deployment
+
+This guide describes Google Cloud deployment for **{{ project_name }}**.
+It applies to the deployment and end-to-end tiers.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    G[GitHub Actions] --> W[Workload Identity Federation]
+    W --> T[Terraform Deployment]
+
+    T --> B[GCS Terraform State]
+    T --> E[Artifact Registry]
+    T --> R[Cloud Run]
+    T --> S[Secret Manager]
+
+    E --> R
+    S --> R
+
+    C[Authorized API Client] -->|HTTPS| R
+    R --> M[GCS Serving Releases]
+
+    classDef infrastructure fill:#E8F0ED,stroke:#8BA99E,color:#123B35
+    classDef automation fill:#D8F3E8,stroke:#00866E,color:#123B35
+    classDef success fill:#00866E,stroke:#006B58,color:#FFFFFF
+
+    class B,E,S,C,M infrastructure
+    class G,W,T automation
+    class R success
+
+    linkStyle default stroke:#8BA99E,stroke-width:1.5px
+```
+
+GitHub Actions authenticates through Workload Identity Federation.
+No long-lived Google service-account key is stored in GitHub.
+
+Cloud Run uses a dedicated runtime service account and loads portable
+serving releases from Google Cloud Storage.
+
+Generated infrastructure is validated in CI. Live deployment requires
+account-specific and application-specific verification.
+
+{% if project_tier == "end_to_end" %}
+The Google Cloud infrastructure does not automatically provision a
+managed MLflow backend, central Prefect server or cloud training worker.
+{% endif %}
+
+## Prerequisites
+
+Install Google Cloud CLI, Terraform, Docker, GitHub CLI and uv.
+
+A Google Cloud project with billing enabled is required.
+
+```bash
+gcloud auth login
+gcloud auth application-default login
+
+gcloud config set project GCP_PROJECT_ID
+
+gcloud auth list
+gcloud config get-value project
+
+uv sync
+```
+
+## Create the GitHub Repository
+
+Create the repository before bootstrapping Workload Identity Federation,
+which restricts authentication to the intended repository.
+
+From the generated project root, after initializing Git and committing
+the reviewed project files:
+
+```bash
+gh repo create {{ project_slug }} \
+    --private \
+    --source=. \
+    --remote=origin \
+    --push
+```
+
+Skip repository creation if the intended remote already exists.
+
+Do not commit credentials, customer datasets or local model artifacts.
+
+## Bootstrap Terraform State and GitHub Authentication
+
+Copy the configuration example:
+
+```bash
+cp infrastructure/terraform-bootstrap/terraform.tfvars.example \
+    infrastructure/terraform-bootstrap/terraform.tfvars
+```
+
+Edit the local tfvars file:
+
+```hcl
+gcp_project_id   = "your-gcp-project-id"
+storage_location = "EU"
+
+enable_github_actions = true
+
+github_repository_owner = "your-github-owner"
+github_repository_name  = "{{ project_slug }}"
+```
+
+Use the actual Google Cloud project and repository identity.
+
+Initialize and validate:
+
+```bash
+terraform -chdir=infrastructure/terraform-bootstrap init
+
+terraform -chdir=infrastructure/terraform-bootstrap validate
+```
+
+Create and inspect a saved plan:
+
+```bash
+terraform -chdir=infrastructure/terraform-bootstrap plan \
+    -out=bootstrap.tfplan
+
+terraform -chdir=infrastructure/terraform-bootstrap show \
+    -no-color bootstrap.tfplan
+```
+
+Apply the reviewed plan:
+
+```bash
+terraform -chdir=infrastructure/terraform-bootstrap apply bootstrap.tfplan
+```
+
+The bootstrap creates the protected state bucket, Workload Identity Pool,
+repository-restricted OIDC provider, deployment service account and IAM
+bindings.
+
+Preserve the bootstrap state. Application environments depend on it.
+
+Never commit Terraform state or saved plan files.
+
+## Configure GitHub Variables
+
+Read the bootstrap outputs:
+
+```bash
+TF_STATE_BUCKET="$(terraform -chdir=infrastructure/terraform-bootstrap \
+    output -raw terraform_state_bucket)"
+
+WIF_PROVIDER="$(terraform -chdir=infrastructure/terraform-bootstrap \
+    output -raw github_workload_identity_provider)"
+
+DEPLOY_SERVICE_ACCOUNT="$(terraform -chdir=infrastructure/terraform-bootstrap \
+    output -raw github_deployer_service_account)"
+```
+
+Configure repository variables:
+
+```bash
+gh variable set GCP_PROJECT_ID --body "your-gcp-project-id"
+
+gh variable set GCP_REGION --body "europe-west1"
+
+gh variable set ARTIFACT_REGISTRY_REPOSITORY \
+    --body "{{ project_slug }}-images"
+
+gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --body "$WIF_PROVIDER"
+
+gh variable set GCP_DEPLOY_SERVICE_ACCOUNT --body "$DEPLOY_SERVICE_ACCOUNT"
+
+gh variable set TF_STATE_BUCKET --body "$TF_STATE_BUCKET"
+
+gh variable set GCS_STORAGE_LOCATION --body "EU"
+
+gh variable set ALLOW_UNAUTHENTICATED --body "false"
+```
+
+Optional external services:
+
+```bash
+gh variable set MLFLOW_TRACKING_URI \
+    --body "https://mlflow.example.com"
+
+gh variable set PREFECT_API_URL \
+    --body "https://prefect.example.com/api"
+```
+
+Leave external service variables unset when they are not required
+or the corresponding services are unavailable.
+
+An optional Cloud Run service name can be configured:
+
+```bash
+gh variable set CLOUD_RUN_SERVICE_NAME \
+    --body "{{ project_slug }}-dev-api" \
+    --env dev
+```
+
+Otherwise, the rollback workflow derives the service name from the
+repository name and deployment environment.
+
+## Configure GitHub Environments
+
+Create the intended deployment environments:
+
+```bash
+for environment in dev staging prod; do
+    gh api --method PUT \
+        "repos/{owner}/{repo}/environments/${environment}"
+done
+```
+
+Set separate application API keys:
+
+```bash
+gh secret set API_KEY --env dev
+gh secret set API_KEY --env staging
+gh secret set API_KEY --env prod
+```
+
+The commands prompt for secret values without committing them.
+
+Configure production environment protection and required reviewers
+through the GitHub repository settings.
+
+## Plan the Deployment
+
+```bash
+gh workflow run deploy.yml \
+    --field environment=dev \
+    --field apply_changes=false
+
+gh run watch
+```
+
+The planning run previews foundational infrastructure and Cloud Run
+changes without applying resources, publishing images or updating
+the live revision.
+
+Find the completed run and download its plan artifact:
+
+```bash
+gh run list --workflow deploy.yml --limit 5
+
+gh run download RUN_ID \
+    --pattern "terraform-plan-dev-*"
+```
+
+Review `deployment-plan.txt` before requesting an apply.
+
+## Apply the Deployment
+
+```bash
+gh workflow run deploy.yml \
+    --field environment=dev \
+    --field apply_changes=true
+
+gh run watch
+```
+
+The apply workflow:
+
+1. Creates or refreshes foundational infrastructure.
+2. Builds and publishes an immutable container image.
+3. Creates a fresh Terraform deployment plan.
+4. Applies that exact plan.
+5. Verifies the Cloud Run service status.
+
+The deployment summary contains the image URI, service name and
+Cloud Run URI.
+
+Cloud Run service readiness does not necessarily mean that a model
+serving release has been loaded.
+
+## Publish a Portable Serving Release
+
+The API loads its active release from the environment-specific
+Google Cloud Storage artifact bucket.
+
+Export requires:
+
+- an active local serving-release pointer;
+- a valid release manifest and required inference artifacts;
+- access to the referenced MLflow model;
+- Google Cloud credentials with artifact write permissions.
+
+```bash
+GCP_PROJECT_ID="your-gcp-project-id"
+DEPLOYMENT_ENVIRONMENT="dev"
+
+ARTIFACT_BUCKET="${GCP_PROJECT_ID}-{{ project_slug }}-${DEPLOYMENT_ENVIRONMENT}-artifacts"
+TARGET_MODELS_PATH="gs://${ARTIFACT_BUCKET}/models"
+
+gcloud storage buckets describe "gs://${ARTIFACT_BUCKET}"
+```
+
+Use the actual deployed bucket name if it differs from the example.
+
+Export the active local release:
+
+```bash
+uv run python scripts/export_serving_release_to_cloud.py \
+    --source-models-path artifacts/models \
+    --target-models-path "$TARGET_MODELS_PATH" \
+    --mlflow-tracking-uri http://127.0.0.1:5000
+```
+
+Adapt the source path and tracking URI to the actual local release.
+
+The exporter materializes the model, copies required artifacts,
+validates the portable manifest and updates the active pointer
+only after successful publication.
+
+A portable release does not require access to the local MLflow
+tracking server during cloud inference.
+
+The resulting storage layout is:
+
+```text
+gs://PROJECT_ID-PROJECT_SLUG-ENVIRONMENT-artifacts/models/
+├── active_serving_release.json
+└── serving_releases/
+    └── RELEASE_ID/
+        ├── model/
+        ├── serving_manifest.json
+        └── task-specific serving artifacts
+```
+
+Do not modify artifacts belonging to an existing immutable release.
+
+## Verify the Deployment
+
+Set the actual service name and region:
+
+```bash
+GCP_REGION="europe-west1"
+CLOUD_RUN_SERVICE="{{ project_slug }}-dev-api"
+
+SERVICE_URI="$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
+    --project "$GCP_PROJECT_ID" \
+    --region "$GCP_REGION" \
+    --format="value(status.url)")"
+
+IDENTITY_TOKEN="$(gcloud auth print-identity-token)"
+```
+
+For IAM-protected services, the authenticated identity must have
+permission to invoke Cloud Run.
+
+### Liveness and Model Loading
+
+```bash
+curl --include \
+    --header "Authorization: Bearer ${IDENTITY_TOKEN}" \
+    "${SERVICE_URI}/livez"
+```
+
+Expected result: HTTP 200.
+
+Load the active serving release without creating a new Cloud Run revision:
+
+```bash
+read -r -s -p "API key: " API_KEY_VALUE
+echo
+
+curl --include --request POST \
+    --header "Authorization: Bearer ${IDENTITY_TOKEN}" \
+    --header "X-API-Key: ${API_KEY_VALUE}" \
+    "${SERVICE_URI}/admin/reload"
+```
+
+Verify readiness:
+
+```bash
+curl --include \
+    --header "Authorization: Bearer ${IDENTITY_TOKEN}" \
+    "${SERVICE_URI}/readyz"
+```
+
+HTTP 200 confirms model readiness. HTTP 503 indicates that no valid
+serving bundle is available.
+
+Confirm that the reported active release matches the intended release.
+
+### Authenticated Predictions
+
+Prepare `prediction-request.json` with a valid project-specific input batch.
+
+{% if task_type == "forecasting" %}
+See the [forecasting contract](forecasting-contract.md) for the input
+layout and forecasting horizon.
+{% else %}
+The input records must satisfy the classification model's feature schema.
+{% endif %}
+
+```bash
+curl --include --request POST \
+    --header "Authorization: Bearer ${IDENTITY_TOKEN}" \
+    --header "X-API-Key: ${API_KEY_VALUE}" \
+    --header "Content-Type: application/json" \
+    --data-binary @prediction-request.json \
+    "${SERVICE_URI}/predict"
+
+unset API_KEY_VALUE IDENTITY_TOKEN
+```
+
+Verify the expected prediction result. Do not commit request files
+containing customer data.
+
+## Public Access
+
+The secure default is `ALLOW_UNAUTHENTICATED=false`, requiring Cloud Run
+IAM authentication and the application API key where applicable.
+
+For a deliberately public demonstration:
+
+```bash
+gh variable set ALLOW_UNAUTHENTICATED --body "true"
+```
+
+Apply a reviewed deployment for the change to take effect.
+
+The application API key continues to protect prediction requests.
+
+Do not enable public access for sensitive workloads without a security
+review.
+
+## Application Updates and Rollback
+
+Application deployments publish immutable images associated with the
+Git commit SHA.
+
+Use the same plan and apply procedure after merging changes.
+
+Application revisions and active model serving releases are independently
+versioned.
+
+To roll back to the second-newest Cloud Run revision:
+
+```bash
+gh workflow run rollback.yml \
+    --field environment=dev
+```
+
+To select an explicit verified revision:
+
+```bash
+gcloud run revisions list \
+    --service "$CLOUD_RUN_SERVICE" \
+    --project "$GCP_PROJECT_ID" \
+    --region "$GCP_REGION"
+
+gh workflow run rollback.yml \
+    --field environment=dev \
+    --field revision=REVISION_NAME
+
+gh run watch
+```
+
+Use the configured production approval requirements where applicable.
+
+After rollback, verify traffic allocation, liveness, model readiness
+and authenticated predictions.
+
+Cloud Run rollback does not change the active model release.
+Use model release management separately for a faulty model.
+
+See the [operations runbook](operations-runbook.md).
+
+## Teardown
+
+Destroy application infrastructure before removing the protected
+bootstrap resources and state backend.
+
+Follow [Google Cloud teardown](gcp-teardown.md).

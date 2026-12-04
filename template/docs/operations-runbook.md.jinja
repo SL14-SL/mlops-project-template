@@ -1,466 +1,369 @@
-{% if cloud_provider == 'aws' %}
-# AWS operations runbook
-
-Start with `gh run view --log-failed`. The lifecycle launcher forwards task logs;
-ECS service status alone does not prove application readiness.
-
-1. Select the configured AWS account and region; run `aws sts get-caller-identity`.
-2. Inspect ECS deployments, task exit codes and CloudWatch logs for the affected service.
-3. Check load-balancer target health and `/readyz`; confirm the expected release ID.
-4. For AWS authentication failures, inspect the OIDC audience and exact environment
-   subject, role permissions and organization SCPs. Refresh expired local sessions.
-5. For MLflow failures, check its task logs, RDS availability, token references and
-   health endpoint before changing the local UI proxy.
-
-Use `rollback-aws.yml` for a previously tested immutable API image. Review its plan
-before applying. It refuses unrelated infrastructure changes rather than guessing
-custom deployment settings. Preserve the original variables and resolve the plan first.
-{% if project_tier == 'end_to_end' %}
-Use `lifecycle-aws.yml` operation `rollback-model` for a previous serving release.
-See [AWS lifecycle](aws-lifecycle.md) and [managed MLflow](aws-mlflow.md).
+{% if cloud_provider == "aws" %}
+# AWS Operations Runbook
+{% else %}
+# Google Cloud Operations Runbook
 {% endif %}
 
-Keep Terraform state until all resources have been removed. Never force-unlock while
-another apply is active. Use the same bucket/key, account, region and variables for
-teardown. Review retained S3 versions, ECR images, RDS snapshots and Secrets Manager
-recovery windows. See [AWS deployment](aws-deployment.md).
+Operational procedures for **{{ project_name }}**.
+
+Application images and model serving releases are independently versioned.
+An application rollback does not automatically restore a previous model,
+and a model rollback does not change the deployed application image.
+
+## Operational Context
+
+Operators need access to the relevant GitHub Environment, cloud services,
+application logs, serving artifacts and Terraform state.
+
+{% if cloud_provider == "aws" %}
+```bash
+export AWS_PROFILE=your-project-profile
+export AWS_REGION=eu-north-1
+export AWS_DEFAULT_REGION="$AWS_REGION"
+export AWS_PAGER=""
+export DEPLOYMENT_ENVIRONMENT=dev
+
+aws sts get-caller-identity
+```
 {% else %}
-# Operations runbook
-
-This runbook describes common operational procedures for
-**{{ project_name }}**.
-
-## Scope
-
-The system contains two independently versioned deployment layers:
-
-1. the Cloud Run application revision;
-2. the active model serving release.
-
-A Cloud Run rollback does not change the active model. A model rollback
-does not change the deployed container revision.
-
-## Required access
-
-Operators may require:
-
-- access to the GitHub repository;
-- access to the appropriate GitHub Environment;
-- permission to view GitHub Actions;
-- Google Cloud Run Viewer or Admin access;
-- Google Cloud Logging access;
-- access to the artifact bucket;
-- access to MLflow when model investigation is required.
-
-Set the common shell variables:
-
 ```bash
 export GCP_PROJECT_ID="your-gcp-project-id"
 export GCP_REGION="europe-west1"
 export DEPLOYMENT_ENVIRONMENT="dev"
 export CLOUD_RUN_SERVICE="{{ project_slug }}-${DEPLOYMENT_ENVIRONMENT}-api"
+export ARTIFACT_BUCKET="${GCP_PROJECT_ID}-{{ project_slug }}-${DEPLOYMENT_ENVIRONMENT}-artifacts"
+
+gcloud auth list
+gcloud config get-value project
 ```
 
-## Initial triage
+Use the actual service and artifact bucket names if they differ
+from the generated defaults.
+{% endif %}
 
-Check the latest deployment workflows:
+Confirm the intended account, region and environment before recovery.
+
+## Initial Triage
+
+Inspect recent deployment and rollback workflows:
+
+{% if cloud_provider == "aws" %}
+```bash
+gh run list --workflow deploy-aws.yml --limit 10
+gh run list --workflow rollback-aws.yml --limit 10
+{% if project_tier == "end_to_end" %}
+gh run list --workflow lifecycle-aws.yml --limit 10
+{% endif %}
+```
+{% else %}
+```bash
+gh run list --workflow deploy.yml --limit 10
+gh run list --workflow rollback.yml --limit 10
+```
+{% endif %}
+
+Inspect the relevant failed workflow:
 
 ```bash
-gh run list \
-  --workflow deploy.yml \
-  --limit 10
+gh run view RUN_ID --log-failed
 ```
 
-Check rollback workflows:
+## Health Checks
+
+{% if cloud_provider == "aws" %}
+Retrieve the endpoint from the correctly initialized Terraform state:
 
 ```bash
-gh run list \
-  --workflow rollback.yml \
-  --limit 10
+SERVICE_URI="$(terraform -chdir=infrastructure/terraform-aws \
+    output -raw api_endpoint)"
+
+curl --include "$SERVICE_URI/livez"
+curl --include "$SERVICE_URI/readyz"
 ```
-
-Inspect the Cloud Run service:
-
-```bash
-gcloud run services describe \
-  "$CLOUD_RUN_SERVICE" \
-  --project "$GCP_PROJECT_ID" \
-  --region "$GCP_REGION"
-```
-
-List recent revisions:
+{% else %}
+Retrieve the service URI and identity token:
 
 ```bash
-gcloud run revisions list \
-  --service "$CLOUD_RUN_SERVICE" \
-  --project "$GCP_PROJECT_ID" \
-  --region "$GCP_REGION"
-```
-
-## Health checks
-
-Obtain the service URI:
-
-```bash
-SERVICE_URI="$(
-  gcloud run services describe \
-    "$CLOUD_RUN_SERVICE" \
+SERVICE_URI="$(gcloud run services describe "$CLOUD_RUN_SERVICE" \
     --project "$GCP_PROJECT_ID" \
     --region "$GCP_REGION" \
-    --format="value(status.url)"
-)"
+    --format="value(status.url)")"
+
+IDENTITY_TOKEN="$(gcloud auth print-identity-token)"
 ```
 
 For an IAM-protected service:
 
 ```bash
-IDENTITY_TOKEN="$(
-  gcloud auth print-identity-token
-)"
-```
+curl --include \
+    --header "Authorization: Bearer ${IDENTITY_TOKEN}" \
+    "${SERVICE_URI}/livez"
 
-Check liveness:
+curl --include \
+    --header "Authorization: Bearer ${IDENTITY_TOKEN}" \
+    "${SERVICE_URI}/readyz"
+```
+{% endif %}
+
+| Result | Interpretation |
+|---|---|
+| `/livez` returns HTTP 200 | Application process is available |
+| `/readyz` returns HTTP 200 | A valid serving release is loaded |
+| `/readyz` returns HTTP 503 | No valid serving bundle is available |
+| Connection or platform errors | Investigate service availability and networking |
+
+Always confirm that the reported active release matches the intended model.
+
+## Incident: Application Unavailable
+
+{% if cloud_provider == "aws" %}
+Inspect ECS service deployments, task exit codes, stopped reasons,
+CloudWatch logs, load balancer target health and secret injection.
+
+Use `rollback-aws.yml` to restore a previously verified immutable API image.
+Review its Terraform plan before applying. The workflow rejects unrelated
+infrastructure changes.
+{% else %}
+Inspect the service, revisions and application logs:
 
 ```bash
-curl \
-  --include \
-  --header "Authorization: Bearer ${IDENTITY_TOKEN}" \
-  "${SERVICE_URI}/livez"
-```
+gcloud run services describe "$CLOUD_RUN_SERVICE" \
+    --project "$GCP_PROJECT_ID" \
+    --region "$GCP_REGION"
 
-A successful liveness response is HTTP `200`.
-
-Check readiness:
-
-```bash
-curl \
-  --include \
-  --header "Authorization: Bearer ${IDENTITY_TOKEN}" \
-  "${SERVICE_URI}/readyz"
-```
-
-Readiness returns HTTP `503` when the application is running but no
-valid serving bundle is available.
-
-## Incident: Cloud Run service unavailable
-
-### Symptoms
-
-- `/livez` does not respond;
-- Cloud Run reports an unhealthy revision;
-- the deployment workflow failed after updating Cloud Run;
-- requests return platform-level errors.
-
-### Investigation
-
-Inspect the latest service logs:
-
-```bash
-gcloud logging read \
-  "resource.type=cloud_run_revision AND resource.labels.service_name=${CLOUD_RUN_SERVICE}" \
-  --project "$GCP_PROJECT_ID" \
-  --limit 100 \
-  --order desc
-```
-
-Inspect revision readiness:
-
-```bash
 gcloud run revisions list \
-  --service "$CLOUD_RUN_SERVICE" \
-  --project "$GCP_PROJECT_ID" \
-  --region "$GCP_REGION"
+    --service "$CLOUD_RUN_SERVICE" \
+    --project "$GCP_PROJECT_ID" \
+    --region "$GCP_REGION"
+
+gcloud logging read \
+    "resource.type=cloud_run_revision AND resource.labels.service_name=${CLOUD_RUN_SERVICE}" \
+    --project "$GCP_PROJECT_ID" \
+    --limit 100 \
+    --order desc
 ```
 
-### Recovery
-
-Roll back to the previous revision:
+Roll back to a previously verified revision:
 
 ```bash
-gh workflow run \
-  rollback.yml \
-  --field environment="$DEPLOYMENT_ENVIRONMENT"
-```
+gh workflow run rollback.yml \
+    --field environment="$DEPLOYMENT_ENVIRONMENT" \
+    --field revision=REVISION_NAME
 
-Or select a specific known-good revision:
-
-```bash
-gh workflow run \
-  rollback.yml \
-  --field environment="$DEPLOYMENT_ENVIRONMENT" \
-  --field revision="REVISION_NAME"
-```
-
-Watch the workflow:
-
-```bash
 gh run watch
 ```
 
-## Incident: application live but not ready
+Verify the resulting traffic allocation.
+{% endif %}
 
-### Symptoms
+Do not recreate the complete infrastructure to recover a faulty container.
 
-- `/livez` returns HTTP `200`;
-- `/readyz` returns HTTP `503`;
-- predictions cannot be served.
+## Incident: Application Live but Not Ready
 
-### Likely causes
+Common causes:
 
-- no serving release has been published;
-- the active release pointer is missing;
-- the release manifest is invalid;
-- a referenced artifact is unavailable;
-- checksum verification failed;
-- the model loader rejected the model artifact.
+- missing or invalid active serving-release pointer;
+- incomplete serving manifest or missing artifacts;
+- failed checksum verification;
+- storage permission errors;
+- incompatible model or serving bundle.
 
-### Investigation
+{% if cloud_provider == "aws" %}
+Inspect CloudWatch model-loading logs, the configured S3 model location
+and the runtime role's S3 read and KMS permissions.
 
-Inspect model-loading logs:
+Do not grant model publication permissions to the API runtime role
+to resolve a read-access failure.
+
+Restore a previously verified active serving release.
+
+{% if project_tier == "end_to_end" %}
+For model rollback:
+
+```bash
+gh workflow run lifecycle-aws.yml --ref main \
+    -f environment="$DEPLOYMENT_ENVIRONMENT" \
+    -f operation=rollback-model
+```
+
+To refresh serving after publishing an already valid release:
+
+```bash
+gh workflow run lifecycle-aws.yml --ref main \
+    -f environment="$DEPLOYMENT_ENVIRONMENT" \
+    -f operation=refresh
+```
+
+See [AWS model lifecycle](aws-lifecycle.md).
+{% else %}
+Use the project's release management procedure and refresh the API
+after restoring the previous release.
+{% endif %}
+{% else %}
+Inspect model-loading warnings:
 
 ```bash
 gcloud logging read \
-  "resource.type=cloud_run_revision AND resource.labels.service_name=${CLOUD_RUN_SERVICE} AND severity>=WARNING" \
-  --project "$GCP_PROJECT_ID" \
-  --limit 100 \
-  --order desc
+    "resource.type=cloud_run_revision AND resource.labels.service_name=${CLOUD_RUN_SERVICE} AND severity>=WARNING" \
+    --project "$GCP_PROJECT_ID" \
+    --limit 100 \
+    --order desc
 ```
 
-Verify that the configured artifact bucket exists:
+Verify the artifact bucket and release contents:
 
 ```bash
-gcloud storage buckets describe \
-  "gs://${GCP_PROJECT_ID}-{{ project_slug }}-${DEPLOYMENT_ENVIRONMENT}-artifacts"
+gcloud storage buckets describe "gs://${ARTIFACT_BUCKET}"
+
+gcloud storage ls --recursive "gs://${ARTIFACT_BUCKET}/models/**"
 ```
 
-List serving-release artifacts:
+Confirm the runtime service account's read permissions.
+
+Restore the previous valid serving release through the project's
+release management procedure.
+
+Reload the active release:
 
 ```bash
-gcloud storage ls \
-  --recursive \
-  "gs://${GCP_PROJECT_ID}-{{ project_slug }}-${DEPLOYMENT_ENVIRONMENT}-artifacts/**"
+read -r -s -p "API key: " API_KEY_VALUE
+echo
+
+curl --include --request POST \
+    --header "Authorization: Bearer ${IDENTITY_TOKEN}" \
+    --header "X-API-Key: ${API_KEY_VALUE}" \
+    "${SERVICE_URI}/admin/reload"
+
+unset API_KEY_VALUE
 ```
+{% endif %}
 
-### Recovery
+Verify readiness and authenticated predictions after recovery.
 
-- restore the last known-good serving pointer;
-- republish the last valid serving release;
-- verify artifact checksums;
-- restart or redeploy the API after restoring the release.
+Do not overwrite immutable release artifacts or promote a new model
+merely to repair unavailable storage or missing artifacts.
 
-Do not promote a new model merely to repair an unavailable artifact.
-Restore the last verified release first.
+## Incident: Elevated Prediction Errors
 
-## Incident: elevated prediction errors
+Investigate `PredictionErrorRateHigh` when monitoring is active.
 
-### Symptoms
+| Cause | Recovery |
+|---|---|
+| Authentication failure | Verify authorized credentials |
+| Input validation failure | Correct the client payload |
+| Missing serving bundle | Restore a valid release |
+| Incompatible model or features | Investigate the model adapter |
+| Model execution failure | Restore a known-good model |
+| Application defect | Roll back the application |
 
-- `PredictionErrorRateHigh` is firing;
-- prediction responses return HTTP `422`, `503` or `500`;
-- structured prediction events show repeated failures.
-
-### Investigation
-
-Distinguish between:
-
-- input validation failures;
-- missing active bundles;
-- incompatible feature schemas;
-- model execution failures;
-- application defects.
-
-Inspect recent error logs:
-
-```bash
-gcloud logging read \
-  "resource.type=cloud_run_revision AND resource.labels.service_name=${CLOUD_RUN_SERVICE} AND severity>=ERROR" \
-  --project "$GCP_PROJECT_ID" \
-  --limit 100 \
-  --order desc
-```
-
-### Recovery
-
-- validation errors: verify the client payload and feature contract;
-- readiness errors: restore the serving release;
-- application errors: roll back Cloud Run;
-- model-specific errors: roll back the model serving release.
-
-## Incident: elevated latency
-
-### Symptoms
-
-- `PredictionLatencyHigh` is firing;
-- p95 prediction latency exceeds the configured threshold;
-- Cloud Run instances are saturated or frequently cold-starting.
-
-### Investigation
-
-Inspect Cloud Run instance and request logs:
-
+{% if cloud_provider == "aws" %}
+Inspect CloudWatch application logs and technical prediction events.
+{% else %}
 ```bash
 gcloud logging read \
-  "resource.type=cloud_run_revision AND resource.labels.service_name=${CLOUD_RUN_SERVICE}" \
-  --project "$GCP_PROJECT_ID" \
-  --limit 100 \
-  --order desc
+    "resource.type=cloud_run_revision AND resource.labels.service_name=${CLOUD_RUN_SERVICE} AND severity>=ERROR" \
+    --project "$GCP_PROJECT_ID" \
+    --limit 100 \
+    --order desc
 ```
+{% endif %}
 
-Check the current scaling configuration:
+Correlate failures using request IDs, model versions and release IDs.
+Do not include raw customer inputs in incident reports.
+
+## Incident: Elevated Latency
+
+Investigate `PredictionLatencyHigh` when monitoring is active.
+
+Check CPU, memory, prediction batch sizes, model loading,
+storage access and recent application or model changes.
+
+{% if cloud_provider == "aws" %}
+Inspect ECS task utilization, running task capacity and load
+balancer response times.
+{% else %}
+Inspect Cloud Run scaling, request concurrency and cold starts:
 
 ```bash
-gcloud run services describe \
-  "$CLOUD_RUN_SERVICE" \
-  --project "$GCP_PROJECT_ID" \
-  --region "$GCP_REGION" \
-  --format yaml
+gcloud run services describe "$CLOUD_RUN_SERVICE" \
+    --project "$GCP_PROJECT_ID" \
+    --region "$GCP_REGION" \
+    --format yaml
 ```
 
-### Recovery options
+Increasing `minimum_instances` may reduce cold-start latency.
+{% endif %}
 
-- increase `minimum_instances` to reduce cold starts;
-- increase memory or CPU;
-- reduce prediction batch size;
-- optimize model loading;
-- investigate external storage latency;
-- roll back a slower application or model revision.
+Optimize inference, reduce batch sizes or restore a faster known-good
+application or model release.
 
-Apply infrastructure changes through Terraform rather than permanently
-editing Cloud Run manually.
+Review costs before increasing capacity. Apply persistent infrastructure
+changes through Terraform.
 
-## Incident: deployment failure
+## Incident: Deployment or Authentication Failure
 
-Inspect the failed workflow:
+Inspect the failed workflow and confirm the deployment configuration.
 
-```bash
-gh run view \
-  --log-failed
-```
+Common causes include missing variables, expired credentials,
+incorrect OIDC configuration, insufficient permissions,
+failed image builds and invalid Terraform configuration.
 
-Common causes include:
+{% if cloud_provider == "aws" %}
+Check the selected AWS account, OIDC audience, exact environment
+subject, role permissions, KMS access and organization SCPs.
 
-- missing GitHub repository variables;
-- expired or incorrect Workload Identity configuration;
-- missing environment API key;
-- insufficient IAM permissions;
-- failed container build;
-- invalid Terraform configuration;
-- an unavailable container image.
-
-A failed plan does not update Cloud Run. A failed apply may require
-inspection of Terraform state before retrying.
-
-Do not delete the Terraform state or state bucket to resolve a failed
-deployment.
-
-## Incident: Workload Identity authentication failure
-
-Verify the repository variables:
+See [AWS deployment](aws-deployment.md).
+{% else %}
+Inspect the repository variables and bootstrap outputs:
 
 ```bash
 gh variable list
+
+terraform -chdir=infrastructure/terraform-bootstrap output
 ```
 
-Verify the expected provider and service account:
+Confirm that the configured Workload Identity provider and deployment
+service account match the intended repository owner and name.
 
-```bash
-terraform \
-  -chdir=infrastructure/terraform-bootstrap \
-  output
-```
+See [Google Cloud deployment](gcp-deployment.md).
+{% endif %}
 
-Check that the GitHub repository name and owner match the values used
-during bootstrap. Workload Identity is intentionally restricted to one
-exact repository.
+A failed apply can leave partial infrastructure changes.
+Inspect Terraform state before retrying.
 
-## Terraform state locking
+Do not delete state or unnecessarily broaden access permissions.
 
-If Terraform reports an active lock, first verify that no other
-deployment or local Terraform command is running.
+{% if project_tier == "end_to_end" %}
+## Incident: Model Lifecycle Failure
 
-Do not force-unlock an active deployment.
+Inspect the training and orchestration logs.
 
-Only after confirming that the original process no longer exists:
+Distinguish between adapter errors, invalid datasets, failed training,
+tracking failures, legitimate candidate rejection and release publication
+failures.
 
-```bash
-terraform \
-  -chdir=infrastructure/terraform \
-  force-unlock \
-  LOCK_ID
-```
+A successful training run without promotion is not necessarily a failure.
 
-Record the reason whenever a lock is manually removed.
+Preserve the active Champion and serving release during investigation.
 
-## API key rotation
+{% if cloud_provider == "aws" %}
+For managed MLflow failures, inspect the Fargate task, RDS availability,
+load balancer health, tracking token references, S3 and KMS access.
 
-Update the GitHub Environment secret:
+Distinguish local UI proxy failures from remote tracking outages.
 
-```bash
-gh secret set \
-  API_KEY \
-  --env "$DEPLOYMENT_ENVIRONMENT"
-```
+See [AWS model lifecycle](aws-lifecycle.md) for registry verification,
+training execution and rollback.
+{% else %}
+Inspect the configured MLflow and Prefect services independently
+of the Cloud Run serving API.
+{% endif %}
 
-Run a reviewed deployment:
+Do not repeat training solely to resolve an infrastructure outage.
 
-```bash
-gh workflow run \
-  deploy.yml \
-  --field environment="$DEPLOYMENT_ENVIRONMENT" \
-  --field apply_changes=false
-```
+## Incident: Lifecycle Notifications Missing
 
-After reviewing the plan:
-
-```bash
-gh workflow run \
-  deploy.yml \
-  --field environment="$DEPLOYMENT_ENVIRONMENT" \
-  --field apply_changes=true
-```
-
-The apply workflow publishes a new Secret Manager version. Cloud Run
-continues to reference the latest version.
-
-## Post-incident checks
-
-After recovery:
-
-1. verify `/livez`;
-2. verify `/readyz`;
-3. execute one valid prediction;
-4. verify prediction metrics;
-5. verify the active Cloud Run revision;
-6. verify the active model serving release;
-7. document the incident and corrective action.
-
-## Escalation information
-
-Capture at least:
-
-- deployment environment;
-- service name;
-- Cloud Run revision;
-- model release ID;
-- model name and version;
-- request ID;
-- approximate incident start time;
-- affected endpoints;
-- relevant workflow run;
-- relevant log excerpts without secrets or customer data.
-
-## Incident: lifecycle notifications are missing
-
-### Symptoms
-
-- training, registration or promotion completes without the expected message;
-- lifecycle events appear in logs but not at the configured webhook;
-- logs contain `Lifecycle notification delivery failed`.
-
-### Investigation
-
-Confirm that notifications and the webhook are enabled in the active
-environment configuration:
+Confirm the active configuration:
 
 ```yaml
 notifications:
@@ -469,31 +372,110 @@ notifications:
     enabled: true
 ```
 
-Verify that `LIFECYCLE_WEBHOOK_URL` is available in the runtime environment.
-Do not print the complete value because webhook URLs may contain secret tokens.
+Verify that `LIFECYCLE_WEBHOOK_URL` is available to the actual runtime.
+Do not print its complete value.
 
-Search application or orchestration logs for notification failures:
+Inspect logs for `Lifecycle notification delivery failed`.
 
-```text
-Lifecycle notification delivery failed
+Check HTTPS connectivity, JSON POST support, credentials and timeout.
+
+With `fail_on_error: false`, notification failures are logged without
+invalidating an otherwise successful model lifecycle.
+
+Notification retries are not performed automatically. The structured
+lifecycle event remains available in application logs.
+
+Repeat training only when the underlying model operation requires it.
+{% endif %}
+
+## Terraform State Locking
+
+Confirm that no deployment or local Terraform operation is active
+before removing a stale lock.
+
+{% if cloud_provider == "aws" %}
+```bash
+terraform -chdir=infrastructure/terraform-aws force-unlock LOCK_ID
+```
+{% else %}
+```bash
+terraform -chdir=infrastructure/terraform force-unlock LOCK_ID
+```
+{% endif %}
+
+Use the original backend and confirmed stale lock identifier.
+Record the reason for manual lock removal.
+
+Never force-unlock an active operation.
+
+## API Key Rotation
+
+{% if cloud_provider == "aws" %}
+Follow the deliberate secret rotation procedure in
+[AWS deployment](aws-deployment.md).
+
+Replace running tasks so that they receive the updated secret.
+{% else %}
+Update the GitHub Environment secret:
+
+```bash
+gh secret set API_KEY --env "$DEPLOYMENT_ENVIRONMENT"
 ```
 
-Verify that the webhook endpoint:
+Request a deployment plan:
 
-1. accepts HTTPS POST requests;
-2. accepts JSON request bodies;
-3. is reachable from the training runtime;
-4. responds before the configured timeout;
-5. has not expired or been revoked.
+```bash
+gh workflow run deploy.yml \
+    --field environment="$DEPLOYMENT_ENVIRONMENT" \
+    --field apply_changes=false
+```
 
-### Recovery
+Review the plan before applying with `apply_changes=true`.
 
-- restore network access to the webhook endpoint;
-- replace an expired or revoked webhook secret;
-- keep `fail_on_error: false` when notification outages must not block model
-  training and promotion;
-- rerun the lifecycle only when the underlying model operation itself failed.
-
-Notification retries are not performed automatically. The lifecycle event
-remains available in the structured application logs.
+The apply workflow publishes the updated Secret Manager version.
+Verify that running instances receive the new value.
 {% endif %}
+
+Coordinate authorized client updates and verify authentication
+with the new key.
+
+## Post-Incident Validation
+
+After recovery:
+
+1. Verify the intended application image or revision.
+2. Check `/livez` and `/readyz`.
+3. Confirm the active serving release.
+4. Execute a valid authenticated prediction.
+5. Review operational metrics and error logs.
+{% if project_tier == "end_to_end" %}
+6. Verify registry and Champion consistency for lifecycle incidents.
+7. Document the incident and corrective action.
+{% else %}
+6. Document the incident and corrective action.
+{% endif %}
+
+Capture the environment, affected service, application revision or image
+digest, release ID, model version, request ID, incident time, workflow
+run and relevant sanitized logs.
+
+Never include credentials or raw customer data.
+
+{% if cloud_provider == "gcp" %}
+Clear temporary authentication variables:
+
+```bash
+unset IDENTITY_TOKEN API_KEY_VALUE
+```
+{% endif %}
+
+## Infrastructure Cleanup
+
+{% if cloud_provider == "aws" %}
+Follow [AWS teardown](aws-teardown.md).
+{% else %}
+Follow [Google Cloud teardown](gcp-teardown.md).
+{% endif %}
+
+Preserve required application artifacts and Terraform state until
+cleanup has completed.

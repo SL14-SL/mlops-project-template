@@ -1,99 +1,129 @@
-# Stability and compatibility policy
+# Stability and Compatibility Policy
 
 This policy applies to template releases starting with version 1.0.0.
 
-## Supported project variants
+## Supported Project Variants
 
-The template supports classification and forecasting projects, each with
-the api, deployment, and end_to_end tiers.
+| Configuration | Supported options |
+|---|---|
+| Task type | `classification`, `forecasting` |
+| Project tier | `api`, `deployment`, `end_to_end` |
+| Cloud provider | `gcp`, `aws` |
 
-The tier defines the generated scope. It does not implement project-specific
-data ingestion, feature engineering, training, or business rules.
+Explicit cloud-provider selection is available starting with version 1.2.0.
 
-## Stable interfaces
+The selected tier defines the generated scope, not the implementation
+of project-specific data handling, training or business logic.
+
+## Stable Interfaces
 
 Within version 1.x, compatibility is maintained for:
 
-- Existing documented Copier answer names and values, including task_type,
-  project_tier, project_name, project_slug, and package_name.
-- The documented prediction request and response contracts for classification
-  and forecasting.
-- API-key authentication through the X-API-Key header.
-- The documented liveness and readiness endpoints.
-- Serving-release manifest schema version 1 and active-pointer schema version 1.
-- Relative, checksum-validated artifact references within serving releases.
+- Documented Copier answers, including `task_type`, `project_tier`,
+  `cloud_provider`, `project_name`, `project_slug` and `package_name`.
+- Documented classification and forecasting prediction contracts.
+- API-key authentication through the `X-API-Key` header.
+- Documented liveness and readiness endpoints.
+- Serving-release manifest and active-pointer schema version 1.
+- Relative, checksum-validated serving artifact references.
 - Documented configuration keys and environment-variable meanings.
-- The ModelTrainer and ModelEvaluator protocols and their TrainingResult
-  and EvaluationResult contracts in the end_to_end tier.
-- The forecasting model-adapter contract documented in generated projects.
+- `ModelTrainer` and `ModelEvaluator` protocols and their
+  `TrainingResult` and `EvaluationResult` contracts in the end-to-end tier.
+- The documented forecasting model-adapter contract.
 
-Optional fields, configuration options, and new capabilities may be added
-in compatible minor releases. Existing supported inputs must retain their
-documented meaning.
+Compatible minor releases may add optional fields and configuration
+options. Existing supported inputs retain their documented meaning.
 
-Private helpers, undocumented internal functions, dependency versions,
-log messages, generated resource IDs, and exact error-message wording
-are not stable interfaces.
+Private helpers, undocumented functions, dependency versions, log
+messages, resource IDs and exact error messages are not stable interfaces.
 
 ## Versioning
 
-- PATCH releases contain compatible fixes.
-- MINOR releases add compatible functionality or deprecations.
-- MAJOR releases may change stable interfaces incompatibly.
+The template follows Semantic Versioning.
 
-An incompatible change to a stable interface requires a new major release
-and migration documentation.
+| Release type | Compatibility |
+|---|---|
+| PATCH | Compatible fixes, security updates and documentation corrections |
+| MINOR | Compatible functionality or deprecations |
+| MAJOR | May introduce incompatible changes to stable interfaces |
+
+Incompatible stable interface changes require a major release and
+migration documentation.
 
 Deprecation notices identify the affected interface and its replacement.
-Deprecated stable interfaces remain available for the rest of the current
-major version unless a documented security issue requires otherwise.
+Deprecated stable interfaces remain available for the current major
+version unless a documented security issue requires otherwise.
 
-## Generated projects and updates
+## Generated Projects and Updates
 
-A generated project is owned by its user. Applying a Copier update is an
-explicit source-code migration, not an automatic application upgrade.
+A generated project is owned by its user.
+
+Copier updates are explicit source-code migrations, not automatic
+application upgrades.
 
 Before updating:
 
-1. Commit the current project.
+1. Commit existing project changes.
 2. Create a dedicated update branch.
-3. Apply the target template release.
-4. Review generated changes and resolve conflicts.
+3. Apply the reviewed template release.
+4. Review changes and resolve conflicts.
 5. Regenerate the dependency lock when required.
-6. Run project-specific tests and container smoke tests.
+6. Run project tests and container smoke tests.
+7. Validate affected infrastructure before deployment.
 
-Compatibility does not mean arbitrary edits to template-owned files can
-always be merged automatically. Such edits may require manual conflict
-resolution.
+Arbitrary modifications to template-owned files may require manual
+conflict resolution.
 
-Project-specific implementations using documented stable contracts should
-continue to work across compatible template updates. Changing a project's
-tier or task type is a separate migration and may remove generated files.
+Project-specific implementations using stable contracts should remain
+functional across compatible updates.
 
-The stability guarantee starts at 1.0.0. Earlier 0.x projects may require
-migration work when upgrading to 1.0.0.
+Projects generated from pre-1.0 releases may require additional migration.
 
-## Experimental AWS infrastructure
+## Project Configuration Changes
 
-The AWS Terraform deployment remains experimental in version 1.0.0.
+Changing a project's task type, tier or cloud provider is a separate
+migration rather than a normal compatible update.
 
-S3 helpers and AWS-enabled API containers are covered by automated tests.
-The generated AWS infrastructure is initialized and validated with Terraform,
-but has not been verified end to end on AWS.
+| Change | Migration implications |
+|---|---|
+| Extend the tier | Additional components, dependencies and infrastructure |
+| Reduce the tier | Generated files may be removed |
+| Change the task type | Prediction contracts, model adapters and serving releases may change |
+| Change the cloud provider | Separate infrastructure and data migration |
 
-The experimental designation covers AWS Terraform resource layout, deployment
-procedures, and infrastructure defaults. These may change within version 1.x,
-with changes and migration requirements documented in the changelog.
+Preserve custom implementations, existing Terraform state and application
+artifacts before changing the project configuration.
 
-This exception does not remove the compatibility guarantees for the stable
-configuration and serving-release contracts listed above.
+Copier does not migrate deployed resources, data, credentials or running
+services between cloud providers.
 
-## What version 1.0.0 does not promise
+## Experimental AWS Infrastructure
 
-Version 1.0.0 does not certify a generated application for production.
+AWS Terraform deployment remains experimental within version 1.x.
 
-Model quality, data protection, application security, operational readiness,
-cloud costs, and project-specific behavior require validation for each use case.
+Generated AWS infrastructure, storage integrations and containers
+are covered by automated validation. Isolated Fargate training
+has been verified using a generated forecasting project.
 
-Cloud deployment and infrastructure changes remain explicit operator actions.
-Template generation and Copier updates do not deploy infrastructure.
+The complete generated AWS deployment and lifecycle have not been
+separately verified end to end. SageMaker cloud execution remains unverified.
+
+AWS Terraform resource layouts, deployment procedures and infrastructure
+defaults may change within version 1.x, with migration requirements
+documented in the changelog.
+
+This exception does not remove the guarantees for stable configuration
+and serving-release contracts.
+
+See [Validation and Verification](docs/validation.md).
+
+## Production Readiness
+
+The template provides a production-oriented engineering foundation,
+not production certification.
+
+Model quality, data protection, application security, operational
+readiness, costs and business behavior require project-specific validation.
+
+Template generation and Copier updates do not directly deploy
+infrastructure or modify running applications.
