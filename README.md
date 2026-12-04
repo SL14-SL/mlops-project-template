@@ -208,7 +208,7 @@ Use a reviewed template release:
 
 ```bash
 uvx --from "copier>=9,<10" copier copy \
-    --vcs-ref v1.2.0 \
+    --vcs-ref v1.2.1 \
     https://github.com/SL14-SL/mlops-project-template.git \
     my-mlops-project
 ```
@@ -221,7 +221,7 @@ Alternatively, provide configuration values directly:
 ```bash
 uvx --from "copier>=9,<10" copier copy \
     --defaults \
-    --vcs-ref v1.2.0 \
+    --vcs-ref v1.2.1 \
     --data project_name="Example Forecasting Project" \
     --data project_slug=example-forecasting \
     --data task_type=forecasting \

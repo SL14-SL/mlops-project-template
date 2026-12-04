@@ -6,6 +6,40 @@ The template follows Semantic Versioning.
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-04
+
+### Changed
+
+- Standardize repository and generated project documentation.
+- Consolidate AWS training, tracking and model lifecycle documentation.
+- Separate deployment and teardown guides consistently for AWS and GCP.
+- Consolidate public validation evidence and clarify verification boundaries.
+- Update Python dependencies, including httpx2 and httpcore2 to 2.17.0.
+- Update Ruff and Google Terraform providers.
+- Restrict automated Python Docker image updates to patch releases.
+- Reference v1.2.1 in Quick Start examples.
+
+### Fixed
+
+- Patch the vulnerable semver dependency and harden generated dependency resolution.
+- Correct documented GCP artifact bucket naming and cloud deployment procedures.
+- Update Copier exclusion rules and project scope checks for the revised documentation structure.
+- Preserve Markdown table formatting across generated project variants.
+
+### Migration Notes
+
+- Rename `cloud-deployment.md` and `cloud-teardown.md` to their GCP-specific equivalents.
+- Consolidate `aws-training.md` and `aws-mlflow.md` into `aws-lifecycle.md`.
+- Move AWS teardown instructions into `aws-teardown.md`.
+- Review custom documentation and affected links when updating existing projects.
+
+### Verification
+
+- Successfully generated all twelve task, tier and provider combinations.
+- Validated 56 generated Markdown files, 128 relative links and 36 Markdown tables.
+- Confirmed correct conditional documentation generation.
+- Complete generated cloud deployments still require account- and adapter-specific live verification.
+
 ## [1.2.0] - 2026-11-19
 
 ### Added
