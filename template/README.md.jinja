@@ -127,14 +127,14 @@ server. Registry and runs URIs require access to their configured backend.
 | Optional AWS storage | boto3, s3fs |
 | Model serving | MLflow |
 | Metrics | Prometheus |
-{% if project_tier != "api" %}
+{% if project_tier != "api" -%}
 | Monitoring | Grafana, Alertmanager |
 | Infrastructure | Terraform, {{ cloud_provider | upper }} |
-{% endif %}
-{% if project_tier == "end_to_end" %}
+{% endif -%}
+{% if project_tier == "end_to_end" -%}
 | Orchestration | Prefect |
 | Tracking and registry | MLflow |
-{% endif %}
+{% endif -%}
 | Containers | Docker, Docker Compose |
 | CI/CD | GitHub Actions |
 | Testing | pytest, Ruff |
@@ -282,10 +282,10 @@ otherwise successful lifecycle.
 | `src/{{ package_name }}/` | Application and reusable MLOps components |
 | `tests/` | Unit and integration tests |
 | `scripts/` | Operational and validation utilities |
-{% if project_tier != "api" %}
+{% if project_tier != "api" -%}
 | `infrastructure/` | Cloud-specific Terraform modules |
 | `monitoring/` | Monitoring configuration |
-{% endif %}
+{% endif -%}
 | `docs/` | Technical documentation |
 | `.github/` | CI/CD workflows |
 
@@ -294,22 +294,22 @@ otherwise successful lifecycle.
 | Document | Content |
 |---|---|
 | [Template Updates](docs/template-updates.md) | Copier updates and migrations |
-{% if task_type == "forecasting" %}
+{% if task_type == "forecasting" -%}
 | [Forecasting Contract](docs/forecasting-contract.md) | Model adapter and serving requirements |
-{% endif %}
-{% if project_tier != "api" %}
-{% if cloud_provider == "aws" %}
+{% endif -%}
+{% if project_tier != "api" -%}
+{% if cloud_provider == "aws" -%}
 | [AWS Deployment](docs/aws-deployment.md) | AWS infrastructure and serving |
 | [AWS Teardown](docs/aws-teardown.md) | Infrastructure removal |
-{% if project_tier == "end_to_end" %}
+{% if project_tier == "end_to_end" -%}
 | [AWS Model Lifecycle](docs/aws-lifecycle.md) | Training, MLflow, promotion and retraining |
-{% endif %}
-{% else %}
+{% endif -%}
+{% else -%}
 | [Google Cloud Deployment](docs/gcp-deployment.md) | GCP infrastructure and serving |
 | [Google Cloud Teardown](docs/gcp-teardown.md) | Application and bootstrap removal |
-{% endif %}
+{% endif -%}
 | [Operations Runbook](docs/operations-runbook.md) | Incident diagnosis and recovery |
-{% endif %}
+{% endif -%}
 
 ## Project-Specific Implementation
 
