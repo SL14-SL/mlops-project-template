@@ -2,248 +2,257 @@
 
 {{ project_description }}
 
-## Project scope
+## Project Overview
 
-Selected tier: **{{ project_tier }}**. Cloud platform: **{{ cloud_provider }}**.
-Local development remains available independently of this selection.
+Generated from the
+[Reusable MLOps Project Template](https://github.com/SL14-SL/mlops-project-template).
 
-- `api`: model serving, authentication, health checks, operational metrics, Docker and tests.
-- `deployment`: API plus {{ cloud_provider | upper }} infrastructure, deployment/rollback workflows and monitoring stack.
-- `end_to_end`: deployment plus training interfaces, Prefect and MLflow services, registry and promotion.
+| Configuration | Selected value |
+|---|---|
+| Task type | {{ task_type }} |
+| Project tier | {{ project_tier }} |
+| Cloud provider | {{ cloud_provider | upper }} |
+| Python | {{ python_version }} |
+| Package | `{{ package_name }}` |
 
-MLflow remains an inference dependency in every tier. A running tracking server is not
-required for loading a self-contained local model. Registry and runs URIs require
-access to their configured MLflow backend.
+The generated foundation provides reusable MLOps components.
+Project-specific data, model adapters and business logic must be implemented
+for the intended use case.
 
-## Project type
+## Features
 
-This project implements a production-oriented **{{ task_type | replace("-", " ") }}**
-machine-learning system.
+### Model Serving
 
-## Included foundation
+- FastAPI prediction endpoints with task-specific contracts.
+- API-key authentication, request IDs and safe error responses.
+- Separate liveness and model readiness checks.
+- MLflow model loading and thread-safe model management.
+- Immutable serving releases with checksum validation.
+- Active-release pointers and controlled model reloads.
+- Operational metrics and privacy-safe prediction event logging.
 
-The generated project provides a reusable MLOps foundation with:
+{% if project_tier != "api" %}
+### Deployment and Monitoring
 
-- environment-specific YAML configuration
-- local, Google Cloud Storage and Amazon S3 support
-- immutable serving-release manifests
-- active-release pointers and rollback support
-- MLflow model loading
-- thread-safe model management and reloads
-- task-specific serving bundles
-- FastAPI inference endpoints
-- API-key authentication
-- request IDs and safe error responses
-- Prometheus metrics
-{% if project_tier == "end_to_end" %}
-- structured model-lifecycle logging and optional webhook notifications
+- Terraform infrastructure for {{ cloud_provider | upper }}.
+- GitHub Actions deployment and rollback workflows.
+- Portable cloud serving releases.
+- Prometheus, Grafana and Alertmanager.
+- Availability, error-rate, latency and SLO monitoring.
+
 {% endif %}
-- privacy-safe prediction event logging
-- Docker and Docker Compose support
-- automated unit and integration tests
+{% if project_tier == "end_to_end" %}
+### Model Lifecycle
 
-## Technology stack
+- Reusable training and evaluation contracts.
+- Prefect orchestration and MLflow tracking.
+- Registry integration and quality-gated model promotion.
+- Serving-release publication and rollback.
+- Evidence-driven retraining and monitoring interfaces.
+- Structured lifecycle events and optional webhook notifications.
 
-- Python {{ python_version }}
-- uv for dependency management
-- FastAPI and Uvicorn for model serving
-- MLflow for model loading and registry integration
-- pandas and PyArrow for tabular data
-- fsspec and gcsfs for storage abstraction
-- Prometheus for service metrics
-- Docker and Docker Compose
-- Ruff and pytest for code quality
+{% if cloud_provider == "aws" %}
+### AWS Lifecycle
 
-## Requirements
+- ECS/Fargate training and lifecycle execution.
+- Optional managed MLflow with RDS PostgreSQL and S3.
+- Registry promotion and API service refresh.
+- Isolated training utilities and SageMaker request generation.
 
-For local Python development:
+SageMaker cloud execution remains unverified.
 
-- Python {{ python_version }}
-- uv
-- GNU Make
+{% endif %}
+{% endif %}
+## Architecture
 
-For containerized execution:
+```mermaid
+flowchart TD
+    C[API Client] --> A[FastAPI]
+    A --> M[Model Manager]
+    P[Active Release Pointer] --> R[Serving Release]
+    R --> M
+    M --> I[Model Inference]
+    I --> O[Prediction Response]
+    A --> S[Operational Metrics]
 
-- Docker
-- Docker Compose
+{% if project_tier != "api" %}
+    S --> G[Prometheus / Grafana / Alertmanager]
+{% endif %}
+{% if project_tier == "end_to_end" %}
+    D[Project Data and Features] --> T[Training Pipeline]
+    T --> E[Evaluation]
+    E --> Q{Promotion Approved?}
+    Q -->|Yes| L[Registry and Publication]
+    Q -->|No| N[Retain Active Model]
+    L --> R
+    L --> P
+{% endif %}
 
-## Local setup
+    classDef infrastructure fill:#E8F0ED,stroke:#8BA99E,color:#123B35
+    classDef automation fill:#D8F3E8,stroke:#00866E,color:#123B35
+    classDef success fill:#00866E,stroke:#006B58,color:#FFFFFF
 
-Synchronize the project environment:
+    class C,P,R,S infrastructure
+    class A,M,I automation
+    class O success
+{% if project_tier != "api" %}
+    class G infrastructure
+{% endif %}
+{% if project_tier == "end_to_end" %}
+    classDef terracotta fill:#F3E2DC,stroke:#BF735F,color:#633C32
+    classDef pending fill:#FFF2D6,stroke:#C9A04A,color:#70591E
 
-```bash
-make sync
+    class D,Q pending
+    class T,E automation
+    class L success
+    class N terracotta
+{% endif %}
+
+    linkStyle default stroke:#8BA99E,stroke-width:1.5px
 ```
 
-`make sync` runs `uv sync`. During the initial setup, it creates the
-reproducible uv.lock dependency lock file. Commit this file to version
-control before running CI or building the container image.
+The active-release pointer determines which immutable serving release
+the API loads.
 
+Self-contained MLflow models can be served without a running tracking
+server. Registry and runs URIs require access to their configured backend.
 
-Run all required quality checks:
+## Technology Stack
 
-```bash
-make check
-```
+| Area | Technologies |
+|---|---|
+| Language and dependencies | Python {{ python_version }}, uv |
+| API | FastAPI, Uvicorn, Pydantic |
+| Data and storage | pandas, PyArrow, fsspec, gcsfs |
+| Optional AWS storage | boto3, s3fs |
+| Model serving | MLflow |
+| Metrics | Prometheus |
+{% if project_tier != "api" -%}
+| Monitoring | Grafana, Alertmanager |
+| Infrastructure | Terraform, {{ cloud_provider | upper }} |
+{% endif -%}
+{% if project_tier == "end_to_end" -%}
+| Orchestration | Prefect |
+| Tracking and registry | MLflow |
+{% endif -%}
+| Containers | Docker, Docker Compose |
+| CI/CD | GitHub Actions |
+| Testing | pytest, Ruff |
+| Security | pip-audit, Trivy, Dependabot |
 
-The command executes:
+## Quick Start
 
-```bash
-uv run ruff check .
-uv run pytest
-```
+Requirements: Python {{ python_version }}, uv, GNU Make,
+Docker and Docker Compose.
 
-The primary Python package is:
-
-```text
-{{ package_name }}
-```
-
-## Environment configuration
-
-Create a local environment file:
+### 1. Configure and Install
 
 ```bash
 cp .env.example .env
+
+make sync
+make check
 ```
 
-Change the example API key before using the application outside local
-development:
+Review `.env` and configure an appropriate local API key.
 
-```dotenv
-APP_ENV=dev
-LOG_LEVEL=INFO
-API_PORT=8000
-API_KEY=replace-with-a-local-development-key
-IMAGE_TAG=local
-```
+The initial synchronization creates `uv.lock`. Commit the lock file
+before running CI or building production images.
 
-The `.env` file is ignored by Git and must not contain committed secrets.
+Never commit credentials or the local `.env` file.
 
-## Run the API locally
-
-Start the API directly in the uv environment:
-
-```bash
-uv run uvicorn {{ package_name }}.api.main:app \
-  --host 0.0.0.0 \
-  --port 8000
-```
-
-The interactive API documentation is available at:
-
-```text
-http://localhost:8000/docs
-```
-
-## Run with Docker Compose
-
-Validate the Compose configuration:
+### 2. Start the API
 
 ```bash
 make api-config
-```
-
-Build and start the API:
-
-```bash
 make api-rebuild
-```
-
-Show the container status:
-
-```bash
 make api-ps
+
+curl --fail --show-error --retry 30 --retry-delay 2 \
+    --retry-connrefused http://localhost:8000/livez
 ```
 
-Follow the API logs:
+Interactive API documentation: http://localhost:8000/docs
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /livez` | Application health |
+| `GET /readyz` | Active model readiness |
+| `GET /docs` | Interactive API documentation |
+| `GET /metrics` | Operational metrics |
+| `POST /predict` | Authenticated predictions |
+
+Liveness returns HTTP 200 when the API is running.
+Readiness returns HTTP 503 until a valid serving release is available.
+
+Prediction requests require the configured `X-API-Key` header and
+a valid, non-empty input batch.
+
+{% if task_type == "forecasting" %}
+See the [forecasting contract](docs/forecasting-contract.md) for model
+adapter requirements, forecasting horizons and output ordering.
+{% endif %}
+
+Inspect logs or stop the API:
 
 ```bash
 make api-logs
-```
-
-Stop the local stack:
-
-```bash
 make api-down
 ```
 
-## Health endpoints
+Configure `API_PORT` in `.env` if port 8000 is occupied.
 
-The liveness endpoint confirms that the API process is running:
-
-```bash
-curl http://localhost:8000/livez
-```
-
-A successful response returns HTTP 200.
-
-The readiness endpoint confirms that a valid serving bundle is loaded:
+### 3. Verify Model Serving
 
 ```bash
-curl http://localhost:8000/readyz
+make smoke-test
 ```
 
-The readiness endpoint returns HTTP 503 when the API is running but no model
-bundle is available. This is expected before the first serving release has
-been configured.
+The isolated smoke test prepares a deterministic MLflow model and
+serving release, then verifies container startup, model readiness,
+authenticated predictions, ordering and invalid input handling.
 
-## Prediction endpoint
+{% if task_type == "forecasting" %}
+Forecasting smoke tests also cover multiple horizons and negative targets.
+{% endif %}
 
-Predictions require the configured API key:
+The test uses a separate Compose project on port 18080 and read-only
+artifacts under `.container-smoke/`. It cleans up its own containers
+after execution and requires no external tracking or orchestration server.
+
+To reuse an existing image or select another port:
 
 ```bash
-curl \
-  --request POST \
-  --header "Content-Type: application/json" \
-  --header "X-API-Key: replace-with-a-local-development-key" \
-  --data '{"inputs": []}' \
-  http://localhost:8000/predict
+uv run python scripts/container_smoke_test.py --skip-build --port 18081
 ```
 
-The exact request fields depend on the selected project type. Empty inputs
-are rejected with a validation error.
+### Alternative: Local API Without Docker
 
-Prediction event logs contain operational metadata such as request ID,
-release ID, model version, batch size and execution time. Raw input features
-and prediction values are not written to these technical logs.
-
-## Metrics
-
-Prometheus-compatible metrics are exposed at:
-
-```text
-http://localhost:8000/metrics
+```bash
+uv run uvicorn {{ package_name }}.api.main:app \
+    --host 127.0.0.1 --port 8000
 ```
 
-The metrics include request counts, response status codes and request
-latencies.
+## Testing
 
-## Serving releases
+```bash
+make check
 
-A serving release groups the model and all required inference artifacts into
-one immutable, validated unit.
+uv run --extra aws pytest -q
 
-The active-release pointer determines which release is loaded by the API.
-Replacing the pointer enables controlled promotion and rollback without
-mixing artifacts from different model versions.
+docker compose --profile "*" config --quiet
+```
+
+The generated tests validate the shared foundation.
+Project-specific model quality and business behavior require separate tests.
 
 {% if project_tier == "end_to_end" %}
-## Model lifecycle notifications
+## Lifecycle Notifications
 
-Training lifecycle events are written to the application logs and can
-optionally be delivered to an HTTP webhook.
+Optional webhook notifications support training failures, candidate
+rejection, registration, promotion and serving-release publication.
 
-The following events are available:
-
-- pipeline failure
-- candidate rejection by the quality gate
-- Challenger registration without promotion
-- successful Champion promotion
-- successful serving-release publication
-
-Webhook delivery is disabled by default. To enable it, update the appropriate
-environment configuration:
+Configure the active environment:
 
 ```yaml
 notifications:
@@ -256,122 +265,68 @@ notifications:
     timeout_seconds: 5.0
 ```
 
-Provide the URL only through the runtime environment:
+Webhook delivery is disabled by default.
 
-```dotenv
-LIFECYCLE_WEBHOOK_URL=https://example.com/your-secret-webhook
-```
+Provide the URL through the runtime environment, not version-controlled
+configuration.
 
-Do not commit webhook URLs because they commonly contain credentials or secret
-tokens.
+With `fail_on_error: false`, delivery failures do not invalidate an
+otherwise successful lifecycle.
 
-With `fail_on_error: false`, a temporary notification outage is logged but
-does not invalidate an otherwise successful training or promotion lifecycle.
-Set it to `true` only when notification delivery is a mandatory operational
-requirement.
 {% endif %}
-## Project structure
+## Project Structure
 
-```text
-.
-├── configs
-├── src
-│   └── {{ package_name }}
-│       ├── api
-│       ├── configs
-│       ├── inference
-│       │   └── releases
-│       ├── monitoring
-│       ├── storage
-│       └── utils
-├── tests
-│   ├── integration
-│   └── unit
-├── Dockerfile
-├── Makefile
-├── compose.yaml
-├── pyproject.toml
-└── uv.lock
-```
+| Location | Purpose |
+|---|---|
+| `configs/` | Environment configuration |
+| `src/{{ package_name }}/` | Application and reusable MLOps components |
+| `tests/` | Unit and integration tests |
+| `scripts/` | Operational and validation utilities |
+{% if project_tier != "api" -%}
+| `infrastructure/` | Cloud-specific Terraform modules |
+| `monitoring/` | Monitoring configuration |
+{% endif -%}
+| `docs/` | Technical documentation |
+| `.github/` | CI/CD workflows |
 
-## Project status
+## Documentation
 
-This project was generated from the reusable MLOps project template.
+| Document | Content |
+|---|---|
+| [Template Updates](docs/template-updates.md) | Copier updates and migrations |
+{% if task_type == "forecasting" -%}
+| [Forecasting Contract](docs/forecasting-contract.md) | Model adapter and serving requirements |
+{% endif -%}
+{% if project_tier != "api" -%}
+{% if cloud_provider == "aws" -%}
+| [AWS Deployment](docs/aws-deployment.md) | AWS infrastructure and serving |
+| [AWS Teardown](docs/aws-teardown.md) | Infrastructure removal |
+{% if project_tier == "end_to_end" -%}
+| [AWS Model Lifecycle](docs/aws-lifecycle.md) | Training, MLflow, promotion and retraining |
+{% endif -%}
+{% else -%}
+| [Google Cloud Deployment](docs/gcp-deployment.md) | GCP infrastructure and serving |
+| [Google Cloud Teardown](docs/gcp-teardown.md) | Application and bootstrap removal |
+{% endif -%}
+| [Operations Runbook](docs/operations-runbook.md) | Incident diagnosis and recovery |
+{% endif -%}
 
-Project-specific data ingestion, feature engineering, training, evaluation
-and business monitoring must be implemented for the selected use case.
+## Project-Specific Implementation
 
+The generated foundation requires implementation of:
 
+- Data ingestion, validation and feature engineering.
+- Model training, preprocessing and serving adapters.
+- Model acceptance criteria and business-specific behavior.
+{% if project_tier == "end_to_end" %}
+- Monitoring thresholds, feedback adapters and retraining policies.
+{% endif %}
 {% if project_tier != "api" %}
-## Cloud deployment
-
-{% if cloud_provider == 'gcp' %}
-Google Cloud deployment and cleanup are documented in
-[cloud deployment](docs/cloud-deployment.md) and [cloud teardown](docs/cloud-teardown.md).
-{% else %}
-AWS deployment, OIDC setup and cleanup are documented in
-[AWS deployment](docs/aws-deployment.md).
-{% if project_tier == 'end_to_end' %}
-The [AWS lifecycle](docs/aws-lifecycle.md) connects project-specific training adapters,
-MLflow registry promotion, portable S3 serving releases and API refresh.
-[Managed MLflow](docs/aws-mlflow.md) uses Fargate, RDS PostgreSQL and S3.
-{% endif %}
+- Cloud configuration, permissions and operational requirements.
 {% endif %}
 
-Generated infrastructure requires validation in your own account. The forecasting
-reference implementation was verified on AWS; that does not certify every generated
-project, model adapter or configuration.
+The template does not provide a trained business model or certify
+the generated application for production use.
 
-
-## Operations
-
-Operational triage, incident recovery and rollback procedures are
-documented in
-[docs/operations-runbook.md](docs/operations-runbook.md).
-{% endif %}
-{% if project_tier == "end_to_end" and cloud_provider == "aws" %}
-## AWS training
-
-Isolated training, Fargate transport, SageMaker configuration and cleanup
-are documented in [docs/aws-training.md](docs/aws-training.md).
-
-Fargate training was verified on AWS with a generated forecasting project
-and synthetic data. SageMaker cloud execution remains unverified.
-{% endif %}
-
-## Template updates
-
-Instructions for applying newer template releases to an existing project are
-documented in
-[docs/template-updates.md](docs/template-updates.md).
-
-{%- if task_type == "forecasting" %}
-
-## Forecasting contract
-
-Forecasting is independent of sales, stores and calendar frequency. Self-contained
-models require no additional release artifacts. Optional project files are exposed
-as checksum-validated artifact URIs. See [the forecasting contract](docs/forecasting-contract.md)
-for request layout, model adapter responsibilities and migration from v0.5.0.
-{% endif %}
-
-## Container model smoke test
-
-After `uv sync`, run `make smoke-test` with Docker and Docker Compose available.
-The test saves a deterministic MLflow model, prepares a serving release and
-starts a separate Compose project on port 18080. It checks readiness, known
-predictions, row ordering, API-key enforcement and empty-batch rejection.
-Forecasting checks include negative sensor values and multiple horizons.
-
-The model and config are mounted read-only from `.container-smoke/`, which is
-excluded from Git and Docker builds. The synthetic test key is only for this
-isolated stack. The test does not require MLflow or Prefect servers and cleans
-up its own Compose stack after success or failure.
-
-To use an existing image or another port:
-
-```bash
-uv run python scripts/container_smoke_test.py --skip-build --port 18081
-```
-
-This checks model serving and container wiring, not model accuracy or cloud deployment.
+Template updates and project generation do not automatically deploy
+cloud infrastructure.

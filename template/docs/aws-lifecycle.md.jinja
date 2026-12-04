@@ -1,66 +1,289 @@
-# AWS model lifecycle
+# AWS Model Lifecycle
 
-This foundation supports `train`, `auto-retrain`, `refresh` and `rollback-model`
-through `lifecycle-aws.yml`. It uses the same training, evaluation, promotion and
-serving contracts as the local lifecycle. Implement
-`src/{{ package_name }}/pipeline/project_factory.py` before running training.
-The template does not include a dataset, a trained model or a simulated business clock.
+This guide applies to the AWS end-to-end tier of **{{ project_name }}**.
 
-## Deploy and train
+The AWS lifecycle uses the same training, evaluation, promotion and
+serving contracts as the local lifecycle.
 
-Follow [AWS deployment](aws-deployment.md) first. In the GitHub environment, set
-`AWS_MANAGED_MLFLOW=true` for the managed stack. Deploy once with serving disabled,
-then upload your project data to the configured S3 paths and run:
+## Architecture
+
+```mermaid
+flowchart TD
+    W[GitHub Actions] --> F[ECS / Fargate Lifecycle Task]
+    D[S3 Project Data] --> T[Training Pipeline]
+    F --> T
+
+    T --> E[Model Evaluation]
+    E --> Q{Promotion Approved?}
+
+    Q -->|Yes| M[MLflow Registry]
+    Q -->|No| N[Retain Active Model]
+
+    M --> R[S3 Serving Release]
+    R --> P[Active Release Pointer]
+    P --> A[API Service Refresh]
+
+    classDef infrastructure fill:#E8F0ED,stroke:#8BA99E,color:#123B35
+    classDef automation fill:#D8F3E8,stroke:#00866E,color:#123B35
+    classDef success fill:#00866E,stroke:#006B58,color:#FFFFFF
+    classDef terracotta fill:#F3E2DC,stroke:#BF735F,color:#633C32
+    classDef pending fill:#FFF2D6,stroke:#C9A04A,color:#70591E
+
+    class D,R,P infrastructure
+    class W,F,T,E,M automation
+    class Q pending
+    class N terracotta
+    class A success
+
+    linkStyle default stroke:#8BA99E,stroke-width:1.5px
+```
+
+API refresh applies when serving is enabled.
+
+## Prerequisites
+
+Follow [AWS deployment](aws-deployment.md) and implement:
+
+```text
+src/{{ package_name }}/pipeline/project_factory.py
+```
+
+The default adapter raises `NotImplementedError` until implemented.
+
+The project supplies data ingestion, feature engineering, training,
+evaluation, serving artifacts and model acceptance criteria.
+
+Validate these adapters locally before cloud execution.
+
+## Managed MLflow
+
+The optional tracking stack is self-hosted MLflow on AWS-managed
+infrastructure, not Amazon SageMaker Managed MLflow.
+
+| Component | Configuration |
+|---|---|
+| Runtime | Single Fargate task, 1 vCPU and 4 GiB |
+| Metadata and registry | RDS PostgreSQL |
+| Model artifacts | Amazon S3 |
+| External endpoint | API Gateway HTTPS |
+| Authentication | Lambda bearer-token authorizer |
+| Secret storage | Secrets Manager |
+| Internal transport | HTTP |
+
+PostgreSQL and S3 retain metadata and artifacts across task restarts.
+A single task does not provide uninterrupted availability.
+
+Managed MLflow is enabled by default in the end-to-end deployment
+workflow. Configure it explicitly through the GitHub deployment
+environment variable:
+
+```text
+AWS_MANAGED_MLFLOW=true
+```
+
+Deploy the infrastructure with API serving initially disabled.
+
+The deployment workflow initializes the tracking token only when no
+current secret version exists.
+
+### Verification
 
 ```bash
-gh workflow run lifecycle-aws.yml --ref main -f environment=dev -f operation=train
+gh workflow run verify-mlflow-aws.yml --ref main \
+    -f environment=dev
 ```
 
-The launcher forwards CloudWatch messages while waiting for the Fargate exit code.
-Training registers a candidate, applies the shared evaluation/promotion policy and
-copies complete MLflow model artifacts into an immutable S3 serving release.
-Checksums and task-specific bundle validation run before pointer activation.
-If serving is active, a successful promotion refreshes the API service.
-A skipped promotion does not replace the active release.
+The workflow creates a synthetic smoke model, verifies registry and
+artifact access, restarts the task and checks persistence.
 
-Enable API serving only after a valid release exists. The initial serving deployment
-is a separate `deploy-aws.yml` invocation with `enable_serving=true`.
+### Browser Access
 
-## Automatic retraining evidence
+```bash
+AWS_PROFILE=your-profile AWS_REGION=eu-north-1 \
+    uv run --extra aws python -m {{ package_name }}.aws.mlflow_ui_proxy
+```
 
-Your project monitoring adapter must write JSON to
-`artifacts/lifecycle/retraining_signals.json` under the configured S3 artifacts root:
+Open `http://127.0.0.1:5001`.
+
+Keep the proxy running during browser access. It forwards requests
+and injects the tracking token; it does not host the registry.
+
+## Shared Training Lifecycle
+
+Upload the project data to its configured S3 paths.
+
+The lifecycle task executes `{{ package_name }}.aws.lifecycle`
+using the normal project configuration and shared MLflow registry.
+
+```bash
+gh workflow run lifecycle-aws.yml --ref main \
+    -f environment=dev \
+    -f operation=train
+```
+
+The launcher forwards CloudWatch logs while waiting for the task.
+
+Review evaluation results, registration, promotion and serving-release
+publication. A successful task may legitimately skip promotion.
+
+Approved releases are published with checksum and task-specific
+bundle validation before pointer activation.
+
+When serving is active, successful promotion refreshes the API
+service and verifies the loaded release.
+
+Enable the initial API service separately using `deploy-aws.yml`
+with `enable_serving=true` after publishing a valid release.
+
+## Evidence-Driven Retraining
+
+The monitoring adapter must write validated evidence to
+`artifacts/lifecycle/retraining_signals.json` under the configured
+S3 artifacts root.
+
+Example structure:
 
 ```json
-{"observed_at":"2026-11-19T10:00:00+00:00","new_training_rows":750,
- "performance_degraded":true,"feature_drift":false}
+{
+  "observed_at": "2026-11-19T10:00:00+00:00",
+  "new_training_rows": 750,
+  "performance_degraded": true,
+  "feature_drift": false
+}
 ```
 
-These signals must reflect real, validated project evidence. Ground truth collection,
-label delays, drift calculation and training-data ingestion belong to your adapters.
-The scheduler does not manufacture labels or infer which dataset to train.
+Replace the example timestamp and values with actual monitoring evidence.
 
-`monitoring.retraining` configures minimum rows, freshness, cooldown and scheduled
-interval. Future-dated/stale evidence and previously completed observations are skipped.
-The completion marker is written after the lifecycle and serving refresh succeed.
-`evaluated_at` can supply a timezone-aware logical clock for controlled replay; use
-consistent evidence timestamps and isolated storage when testing historical dates.
-Normal operation uses UTC wall time. This is not the Rossmann 95-day demo.
+Ground-truth collection, label delays, drift calculations and training
+data ingestion belong to the project adapters.
 
-Set the **repository** variable `AWS_RETRAINING_ENABLED=true` to opt into the scheduled
-workflow. Workflow concurrency serializes lifecycle/deployment operations per environment.
-Serialize any additional external schedulers too; the state marker is not a distributed lock.
+The `monitoring.retraining` configuration controls minimum rows,
+freshness, cooldown and scheduled intervals.
 
-## Rollback and limitations
+Stale, future-dated, duplicate and otherwise ineligible observations
+are skipped. The completion marker is written after successful
+lifecycle execution and required serving refresh.
 
-`rollback-model` uses the previous release pointer and restores the MLflow champion
-through the shared rollback path. `rollback-aws.yml` rolls back an API **image digest**;
-it rejects plans that would alter unrelated infrastructure.
-Inspect the plan before applying. Never delete production data to resolve a failed rollout.
+For controlled historical replay, `evaluated_at` can provide a
+timezone-aware logical clock. Use consistent timestamps and isolated
+storage. Normal operation uses UTC wall time.
 
-Prefect can run a temporary server inside the task when no remote API URL is configured.
-That server is not a durable central orchestration service. Supply a hosted Prefect URL
-and a Secrets Manager key reference if you need persistent orchestration history.
+Enable scheduled retraining through the repository variable:
 
-No AWS resources are created by generating a project or by the offline unit tests.
-See [managed MLflow](aws-mlflow.md) and [AWS deployment](aws-deployment.md) for costs and cleanup.
+```text
+AWS_RETRAINING_ENABLED=true
+```
+
+The scheduled workflow evaluates retraining eligibility daily at
+05:00 UTC in the `dev` environment.
+
+Workflow concurrency serializes deployment and lifecycle operations
+per environment. Serialize external schedulers separately; the state
+marker is not a distributed lock.
+
+## Lifecycle Operations and Rollback
+
+| Operation | Purpose |
+|---|---|
+| `train` | Execute training and promotion |
+| `auto-retrain` | Evaluate evidence and retrain when eligible |
+| `refresh` | Refresh the API serving service |
+| `rollback-model` | Restore the previous model release |
+
+Run the desired operation through:
+
+```bash
+gh workflow run lifecycle-aws.yml --ref main \
+    -f environment=dev \
+    -f operation=refresh
+```
+
+Model rollback restores the previous release pointer and corresponding
+MLflow Champion through the shared rollback mechanism.
+
+Application image rollback uses `rollback-aws.yml` instead.
+It rejects plans that modify unrelated infrastructure.
+
+Review the plan and verify the resulting image, active model release,
+readiness and authenticated predictions.
+
+## Isolated Training
+
+The isolated utility supports independent candidate export without
+promoting the shared Champion.
+
+```bash
+uv run --extra aws python -m {{ package_name }}.aws.train --help
+
+uv run --extra aws python -m {{ package_name }}.aws.fargate_train --help
+```
+
+`aws.train` uses explicit input, work, model and output directories
+with job-local MLflow tracking.
+
+`aws.fargate_train` adds S3 transport when explicitly invoked.
+It is separate from the shared lifecycle task.
+
+### Container Validation
+
+```bash
+uv sync --extra aws
+
+docker build -f Dockerfile.training \
+    -t {{ project_slug }}-training:local .
+
+uv run --extra aws python scripts/training_container_smoke_test.py \
+    --image {{ project_slug }}-training:local
+```
+
+The smoke fixture supplies synthetic adapters and validates training
+container execution and artifact handling, not business-model quality.
+
+### SageMaker
+
+Optional SageMaker helpers generate isolated training-job requests
+and associated infrastructure configuration.
+
+Validate instance quotas, IAM permissions, storage access, container
+compatibility and costs before execution.
+
+SageMaker cloud execution and non-root access to mounted directories
+remain unverified.
+
+## Orchestration
+
+Prefect can run a temporary server inside the lifecycle task when no
+remote API URL is configured.
+
+This is not a durable central orchestration service.
+
+Configure a hosted Prefect endpoint and Secrets Manager key reference
+when persistent orchestration history is required.
+
+## Verification Boundaries
+
+Isolated Fargate training was verified on AWS using a generated
+forecasting project and synthetic data.
+
+The forecasting reference implementation provides separate live
+evidence for the shared lifecycle and persistent tracking architecture.
+
+Each generated project still requires account-specific IAM, KMS,
+networking, model adapter and lifecycle verification.
+
+## Costs and Cleanup
+
+RDS, Fargate, load balancers and storage incur charges while provisioned.
+
+Before removing the tracking stack:
+
+- Preserve required registry metadata and model artifacts.
+- Deliberately disable RDS deletion protection when appropriate.
+- Review database snapshot requirements.
+- Review retained S3 versions, ECR images and secret recovery windows.
+
+Follow [AWS teardown](aws-teardown.md) for full teardown.
+
+Keep the Terraform state bucket until application cleanup is complete.
+
+See the [operations runbook](operations-runbook.md) for incident recovery.

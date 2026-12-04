@@ -1,40 +1,52 @@
-# Template updates
+# Template Updates
 
-This project was generated from the reusable MLOps project template.
-Copier records the template source, version and project answers in
-`.copier-answers.yml`.
+Copier records the template source, version and project configuration
+in `.copier-answers.yml`.
 
-Template updates modify the project repository only. They do not directly
-change running infrastructure or production deployments.
+Template updates are explicit source-code migrations. They do not directly
+deploy infrastructure or modify running applications.
 
-## Check the current template version
+## Check the Current Version
 
 ```bash
-grep -n \
-  '_commit' \
-  .copier-answers.yml
+grep -n '_commit' .copier-answers.yml
 ```
 
-## Compatibility expectations
+Retain the answers file under version control. Do not store secrets in it.
 
-Starting with template version 1.0.0, documented public contracts are
-maintained across compatible 1.x releases. This includes prediction
-contracts, serving-release schemas, configuration meanings, and documented
-training extension interfaces.
+## Compatibility and Migration
 
-Copier updates still require reviewing generated changes. Custom edits
-to template-owned files can produce merge conflicts and may need manual
-resolution.
+Documented public interfaces are maintained across compatible 1.x releases.
 
-Updates from pre-1.0 releases can require migration work. Changing the
-project tier or task type is also a separate migration.
+Before updating, review:
 
-AWS Terraform deployment remains experimental and may require infrastructure
-migration within version 1.x. Review the changelog and AWS deployment guide
-before applying infrastructure changes.
+- [Stability Policy](https://github.com/SL14-SL/mlops-project-template/blob/main/STABILITY.md)
+- [Changelog](https://github.com/SL14-SL/mlops-project-template/blob/main/CHANGELOG.md)
+- [Template Releases](https://github.com/SL14-SL/mlops-project-template/releases)
 
+Custom edits to template-owned files can require manual conflict resolution.
+Updates from pre-1.0 releases may require additional migration work.
 
-## Prepare an update
+### Configuration Changes
+
+| Change | Considerations |
+|---|---|
+| Extend the project tier | Additional components, dependencies and configuration |
+| Reduce the project tier | Generated files may be removed |
+| Change the task type | Model adapters, request contracts and serving releases may change |
+| Change the cloud provider | Separate infrastructure and data migration required |
+
+Preserve custom implementations before changing the project scope.
+
+Copier does not migrate deployed resources, Terraform state, datasets,
+model artifacts or credentials between cloud providers.
+
+{% if cloud_provider == "aws" and project_tier != "api" %}
+AWS Terraform deployment remains experimental within version 1.x.
+Review [AWS deployment](aws-deployment.md) before infrastructure changes.
+{% endif %}
+
+## Prepare and Apply the Update
 
 Start from a clean working tree:
 
@@ -42,135 +54,162 @@ Start from a clean working tree:
 git status
 ```
 
-Create a dedicated update branch:
+Commit existing project changes, then synchronize the default branch
+and create a dedicated update branch:
 
 ```bash
-git switch \
-  --create chore/template-vX.Y.Z
+git switch main
+git pull --ff-only
+git switch -c chore/template-vX.Y.Z
 ```
 
-Replace `vX.Y.Z` with the target template release.
+Replace `vX.Y.Z` with the intended reviewed release.
 
-## Apply the update
-
-Run Copier without adding it permanently to the project dependencies:
+Apply the update:
 
 ```bash
-uvx \
-  --from "copier>=9,<10" \
-  copier update \
-  --vcs-ref vX.Y.Z
+uvx --from "copier>=9,<10" copier update \
+    --vcs-ref vX.Y.Z
 ```
 
-For larger version jumps, prefer updating one released template version at a
-time. This makes conflicts and behavioral changes easier to review.
+For larger version jumps, incremental updates can simplify conflict resolution.
 
-## Review the result
+To extend an API project to the deployment tier:
 
-Inspect all changed and newly generated files:
+```bash
+uvx --from "copier>=9,<10" copier update \
+    --vcs-ref vX.Y.Z \
+    --defaults \
+    --data project_tier=deployment
+```
+
+Use `project_tier=end_to_end` when extending to the full lifecycle.
+
+## Review Generated Changes
 
 ```bash
 git status
-
-git diff \
-  --stat
-
+git diff --stat
 git diff
+
+git diff --name-only --diff-filter=U
 ```
 
-Check for unresolved merge markers:
+Inspect newly generated files and any Copier rejection files.
+
+Check for unresolved conflict markers:
 
 ```bash
 grep -RIn \
-  --exclude-dir=.git \
-  --exclude-dir=.venv \
-  -E '^(<<<<<<<|=======|>>>>>>>)' \
-  .
+    --exclude-dir=.git \
+    --exclude-dir=.venv \
+    -E '^(<<<<<<<|=======|>>>>>>>)' \
+    .
 ```
 
-A command with no output means that no conflict markers were found.
+Preserve project-specific model adapters, data ingestion, feature
+engineering, serving-release providers, configuration and custom tests.
 
-Project-specific behavior must be preserved when resolving conflicts,
-particularly in:
+{% if project_tier == "end_to_end" %}
+Pay particular attention to training pipeline factories, model trainers,
+evaluators, feedback adapters and retraining policies.
+{% endif %}
 
-- project training pipeline factories
-- data ingestion and feature engineering
-- model trainers and evaluators
-- serving-release providers
-- feedback and drift adapters
-- project-specific configuration
+{% if project_tier != "api" %}
+Preserve cloud resource configuration and deployment-specific adaptations.
+{% endif %}
 
-## Validate the updated project
+## Validate the Updated Project
 
-Synchronize dependencies:
+Synchronize dependencies and review the lock file:
 
 ```bash
 make sync
+git diff -- uv.lock
 ```
 
-Run all code-quality and test checks:
+Run application and container checks:
 
 ```bash
 make check
+
+uv run --extra aws pytest -q
+
+docker compose --profile "*" config --quiet
+
+make smoke-test
 ```
 
-Validate Docker Compose:
+The smoke test verifies deterministic model serving, readiness,
+authentication and input validation in an isolated container.
+
+Run the project's business-specific regression tests and dependency
+audit using its documented security exceptions.
+
+{% if project_tier == "end_to_end" %}
+Validate affected training, evaluation, registry, promotion and
+retraining behavior using isolated test artifacts.
+{% endif %}
+
+{% if project_tier != "api" %}
+Validate affected Terraform modules and review infrastructure plans.
+
+{% if cloud_provider == "gcp" %}
+See [Google Cloud deployment](gcp-deployment.md) and
+[Google Cloud teardown](gcp-teardown.md).
+{% else %}
+See [AWS deployment](aws-deployment.md) and
+[AWS teardown](aws-teardown.md).
+{% if project_tier == "end_to_end" %}
+Review affected lifecycle components using
+[AWS model lifecycle](aws-lifecycle.md).
+{% endif %}
+{% endif %}
+
+Preserve the existing Terraform state and deployment configuration.
+Do not apply infrastructure changes merely to test a template update.
+{% endif %}
+
+## Commit and Review
+
+Inspect and stage the reviewed changes:
 
 ```bash
-docker compose \
-  --profile orchestration \
-  --profile tracking \
-  --profile monitoring \
-  config \
-  --quiet
-```
+git status --short
+git diff --check
 
-Build the production image:
-
-```bash
-docker build \
-  --tag template-update-test:local \
-  .
-```
-
-Validate Terraform when infrastructure files changed:
-
-```bash
-make terraform-validate
-```
-
-## Commit and review
-
-Commit the update only after all checks pass:
-
-```bash
 git add .
-
-git commit \
-  -m "chore: update project template to vX.Y.Z"
+git diff --cached --stat
+git diff --cached --check
 ```
 
-Push the branch and open a pull request:
+Confirm that no credentials, local artifacts or sensitive data are staged.
+
+After successful validation:
 
 ```bash
-git push \
-  --set-upstream origin \
-  chore/template-vX.Y.Z
+git commit -m "chore: update project template to vX.Y.Z"
+
+git push --set-upstream origin chore/template-vX.Y.Z
 ```
 
-The pull request should document:
+Open a pull request documenting the old and new template versions,
+resolved conflicts, dependency changes, completed checks and remaining
+migration requirements.
 
-- previous and new template version
-- conflicts that required manual resolution
-- relevant dependency or infrastructure changes
-- completed validation steps
-- required deployment or migration actions
+## Release and Recovery
 
-## Deploying the update
+Merge through the normal project review process.
 
-Merge the update through the normal project review process. Use the regular
-CI/CD deployment workflow after the merge.
+{% if project_tier != "api" %}
+Deploy through the existing reviewed deployment workflow.
+Verify application health and the intended active serving release.
+{% else %}
+Release through the project's normal application release process.
+{% endif %}
 
-A Copier update never deploys directly to production. The resulting Git
-changes remain reviewable, testable and reversible through the project's
-normal release process.
+If validation fails, resolve the issue on the dedicated update branch
+before merging.
+
+Use the project's normal rollback procedures if an already deployed
+update requires recovery.

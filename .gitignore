@@ -62,3 +62,6 @@ generated/
 # Temporary files
 *.tmp
 *.log
+
+# Private project documentation
+/docs/private/

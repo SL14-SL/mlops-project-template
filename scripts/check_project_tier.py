@@ -28,11 +28,12 @@ for relative, expected in {
     ".github/workflows/terraform.yml": cloud,
     "scripts/export_serving_release_to_cloud.py": cloud,
     "docs/aws-deployment.md": cloud and aws,
+    "docs/aws-teardown.md": cloud and aws,
     "docs/aws-lifecycle.md": aws_full,
-    "docs/aws-mlflow.md": aws_full,
     "infrastructure/terraform-aws/mlflow.tf": aws_full,
     "Dockerfile.mlflow": aws_full,
-    "docs/cloud-deployment.md": cloud and not aws,
+    "docs/gcp-deployment.md": cloud and not aws,
+    "docs/gcp-teardown.md": cloud and not aws,
     "prefect.yaml": full,
     f"src/{package}/pipeline": full,
     f"src/{package}/training": full,
@@ -52,7 +53,6 @@ for relative, expected in {
     "infrastructure/terraform-aws/sagemaker_iam.tf": aws_full,
     "infrastructure/terraform-aws/sagemaker_outputs.tf": aws_full,
     "scripts/training_container_smoke_test.py": aws_full,
-    "docs/aws-training.md": aws_full,
 }.items():
     assert (root / relative).exists() == expected, relative
 

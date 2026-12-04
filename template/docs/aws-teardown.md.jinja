@@ -1,0 +1,57 @@
+# AWS Teardown
+
+This guide describes the controlled removal of AWS infrastructure for **{{ project_name }}**.
+
+It applies to the deployment and end-to-end tiers.
+
+## Full Teardown
+
+Use the original Terraform state, account, region and configuration.
+
+Stop competing operations, preserve required datasets and models,
+and securely back up Terraform state before destruction.
+
+The S3 bucket and ECR repository refuse deletion while they contain
+data or images by default.
+
+For approved permanent deletion of disposable artifacts:
+
+1. Set `force_destroy = true` on `aws_s3_bucket.artifacts`.
+2. Set `force_delete = true` on `aws_ecr_repository.api`.
+3. Review any additional enabled repositories.
+4. Review and apply the temporary configuration changes.
+5. Create and inspect the final destroy plan.
+
+{% if project_tier == "end_to_end" %}
+Review RDS deletion protection, snapshots and managed MLflow artifacts
+as described in [AWS model lifecycle](aws-lifecycle.md).
+{% endif %}
+
+```bash
+terraform -chdir=infrastructure/terraform-aws plan \
+    -destroy \
+    -out=aws-destroy.tfplan
+
+terraform -chdir=infrastructure/terraform-aws show \
+    -no-color aws-destroy.tfplan
+```
+
+Apply only after confirming the intended resources:
+
+```bash
+terraform -chdir=infrastructure/terraform-aws apply aws-destroy.tfplan
+
+terraform -chdir=infrastructure/terraform-aws state list
+```
+
+Successful teardown leaves the application state empty.
+
+Secrets Manager uses a seven-day recovery window and KMS uses a
+30-day deletion window. Resources can remain pending deletion.
+
+Inspect retained resources and billing separately.
+
+Keep the state bucket until all dependent environments are removed.
+Restore temporary deletion-protection settings afterward.
+
+Do not apply the restored configuration unless rebuilding is intended.

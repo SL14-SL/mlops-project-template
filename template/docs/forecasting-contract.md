@@ -1,42 +1,67 @@
-# Domain-independent forecasting contract
+# Domain-Independent Forecasting Contract
 
-The forecasting template serves any numeric target: temperature, energy,
-traffic, inventory or other time series. It does not prescribe a domain,
-entity identifier, timestamp column, data frequency or non-negative target.
+The forecasting template supports any numeric target, including temperature,
+energy, traffic, inventory and other time series.
 
-## Request and model responsibilities
+It does not prescribe a domain, entity identifier, timestamp column,
+data frequency or non-negative target.
 
-`inputs` is a non-empty batch of model-specific feature records. The model
-adapter defines what each record represents. For example, one record can
-contain the recent history of one sensor; a batch can contain several sensors.
-An identifier such as `sensor_id` or `series_id` is optional unless the model
-requires it. The template does not infer grouping from rows or column names.
+## Request Contract
 
-`horizon` is a positive integer counting model steps, not necessarily days.
-The model's `predict(frame, params={"horizon": horizon})` adapter must return
-one finite numeric value per input record per step, flattened in row-major
-order. For two input records and a horizon of three, the order is row 0 steps
-1–3, then row 1 steps 1–3. The API returns `row_index` and `horizon_step` so
-clients can associate each value with their input record.
+| Field | Meaning |
+|---|---|
+| `inputs` | Non-empty batch of model-specific feature records |
+| `horizon` | Positive integer counting model steps |
 
-An MLflow pyfunc wrapper must declare the `horizon` inference parameter in
-its model signature. Training, lag creation, recursive forecasting, inverse
-transformations, history handling and future covariates belong to the model
-wrapper or the project's adapter. Predictions must already be in target units;
-the generic service neither exponentiates nor clips values. Models and clients
-should enforce use-case-specific horizon and batch limits.
+A record can contain the recent history of a sensor or another model-specific
+feature representation. Identifiers such as `sensor_id` or `series_id` are
+optional unless required by the model.
 
-## Optional release artifacts
+The template does not infer entity grouping from rows or column names.
 
-A self-contained model needs no extra serving artifacts: `artifacts: {}` and
-empty metadata are valid for forecasting. Package model-owned preprocessing
-and state with the MLflow model where possible.
+The horizon counts model steps, not necessarily days.
 
-Projects may attach arbitrary immutable files to a release. Their names and
-formats are not predefined. The loader validates checksums and exposes paths
-as `bundle.artifact_uris`. For example, a sensor application may attach
-`sensor_calibration` referencing `calibration.json`. If required by the project,
-list that name under `metadata.required_artifacts`.
+## Model Adapter Contract
+
+The model adapter must support:
+
+```python
+predict(frame, params={"horizon": horizon})
+```
+
+It must return one finite numeric value per input record and horizon step,
+flattened in row-major order.
+
+For two records and a horizon of three, the output order is row 0 steps
+1–3, followed by row 1 steps 1–3.
+
+The API returns `row_index` and `horizon_step` to associate predictions
+with their input records.
+
+An MLflow pyfunc wrapper must declare the `horizon` inference parameter
+in its model signature.
+
+Training, feature engineering, recursive forecasting, history handling,
+future covariates and inverse transformations belong to the project adapter.
+
+Predictions must already be in target units. The generic service neither
+exponentiates nor clips values.
+
+Models and clients should enforce use-case-specific horizon and batch limits.
+
+## Optional Serving Artifacts
+
+Self-contained models require no extra serving artifacts:
+
+```yaml
+artifacts: {}
+metadata: {}
+```
+
+Projects may attach arbitrary immutable files to a release. The loader
+validates checksums and exposes paths through `bundle.artifact_uris`.
+
+For example, declare a required calibration artifact:
 
 ```yaml
 metadata:
@@ -44,22 +69,29 @@ metadata:
     - sensor_calibration
 ```
 
-Declared names must be unique non-empty strings and exist in the manifest's
-artifact mapping. No calendar, entity metadata, history file or transformation
-label is mandatory by default. The standard prediction service does not
-silently pass these extra files to the model; a project adapter explicitly
-consumes them. This avoids assuming a universal feature engineering procedure.
+Required artifact names must be unique non-empty strings and exist in
+the manifest's artifact mapping.
 
-## Migration from template v0.5.0
+No calendar, entity metadata, history file or transformation label
+is mandatory by default.
 
-The previous forecasting bundle required retail-oriented fields and eagerly
-loaded dataframes and JSON state. The generic bundle removes these typed
-fields. Custom code that accessed them must read the appropriate
-`artifact_uris` entry or package the data inside the model instead.
+Project adapters explicitly consume optional artifacts; the generic
+prediction service does not silently pass them to the model.
 
-Existing manifest artifact names remain legal arbitrary keys and retain
-checksum verification. A `target_transformation` metadata label can remain as
-descriptive project metadata; the template does not apply a transformation.
-Keep existing artifacts during migration when your model still needs them.
-Review Copier update conflicts and migrate custom adapter code before deploying.
-Classification's feature schema and decision threshold requirements are unchanged.
+## Migration from Template v0.5.0
+
+Earlier forecasting bundles required retail-oriented fields and eagerly
+loaded dataframes and JSON state.
+
+Custom code accessing those fields must use the corresponding
+`artifact_uris` entry or package the required data inside the model.
+
+Existing artifact names remain legal manifest keys and retain checksum
+verification. A `target_transformation` label can remain descriptive
+metadata; the template does not apply the transformation.
+
+Preserve artifacts still required by existing models and resolve Copier
+migration conflicts before deployment.
+
+Classification feature schemas and decision threshold requirements
+are unaffected.

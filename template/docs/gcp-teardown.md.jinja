@@ -1,0 +1,411 @@
+# Google Cloud Teardown
+
+This guide describes the controlled removal of a Google Cloud
+environment created for **{{ project_name }}**.
+
+Teardown consists of two stages:
+
+1. Destroy application infrastructure.
+2. Destroy bootstrap infrastructure after all dependent environments
+   have been removed.
+
+Never destroy the state backend before its application infrastructure.
+
+## Safety Requirements
+
+Before teardown:
+
+- Confirm the Google Cloud project, environment and region.
+- Stop competing deployments and Terraform operations.
+- Preserve required model releases, datasets and operational records.
+- Back up Terraform state securely.
+- Inspect every destroy plan before applying it.
+- Identify other environments sharing the bootstrap resources.
+
+Never delete Terraform state to resolve a failed destroy operation.
+
+Temporary deletion-protection changes must not be committed.
+
+## Set the Teardown Context
+
+```bash
+GCP_PROJECT_ID="your-gcp-project-id"
+DEPLOYMENT_ENVIRONMENT="dev"
+GCP_REGION="europe-west1"
+
+gcloud config set project "$GCP_PROJECT_ID"
+
+gcloud auth list
+gcloud config get-value project
+
+printf 'Project:     %s\n' "$GCP_PROJECT_ID"
+printf 'Environment: %s\n' "$DEPLOYMENT_ENVIRONMENT"
+printf 'Region:      %s\n' "$GCP_REGION"
+```
+
+Confirm the intended account and environment before continuing.
+
+## Connect to Existing Terraform State
+
+Read the bootstrap state bucket:
+
+```bash
+TF_STATE_BUCKET="$(terraform -chdir=infrastructure/terraform-bootstrap \
+    output -raw terraform_state_bucket)"
+
+printf 'Terraform state bucket: %s\n' "$TF_STATE_BUCKET"
+```
+
+If the output is unavailable, identify the existing bucket:
+
+```bash
+gcloud storage buckets list --project "$GCP_PROJECT_ID"
+```
+
+Initialize the application module against its existing remote state:
+
+```bash
+terraform -chdir=infrastructure/terraform init \
+    -input=false \
+    -reconfigure \
+    -backend-config="bucket=${TF_STATE_BUCKET}" \
+    -backend-config="prefix={{ project_slug }}/${DEPLOYMENT_ENVIRONMENT}"
+```
+
+The backend prefix must match the original deployment. Use the actual
+deployed configuration if it differs from the generated default.
+
+Inspect and back up the state:
+
+```bash
+terraform -chdir=infrastructure/terraform state list
+
+umask 077
+
+terraform -chdir=infrastructure/terraform state pull \
+    > "/tmp/{{ project_slug }}-${DEPLOYMENT_ENVIRONMENT}-before-destroy.tfstate"
+```
+
+An unexpectedly empty state is not proof of completed teardown.
+Verify the backend configuration and existing resources first.
+
+State backups may contain sensitive information. Keep them outside
+the repository and preserve required long-term backups securely.
+
+## Preserve Application Artifacts
+
+The artifact bucket can contain model releases, datasets, prediction
+logs and monitoring data.
+
+```bash
+ARTIFACT_BUCKET="${GCP_PROJECT_ID}-{{ project_slug }}-${DEPLOYMENT_ENVIRONMENT}-artifacts"
+
+gcloud storage buckets describe "gs://${ARTIFACT_BUCKET}"
+
+gcloud storage ls "gs://${ARTIFACT_BUCKET}/"
+
+gcloud storage du \
+    --summarize \
+    --readable-sizes \
+    "gs://${ARTIFACT_BUCKET}"
+```
+
+Use the actual deployed bucket name if it differs from the example.
+
+Copy required objects to an approved backup location.
+
+The versioned artifact bucket is protected against deletion while
+it contains objects.
+
+For approved permanent deletion, set:
+
+```hcl
+force_destroy_artifact_bucket = true
+```
+
+Use this setting in the local Terraform variable configuration.
+Review and apply the configuration change before creating the final
+destroy plan.
+
+Preserve required objects and versions before enabling force deletion.
+Restore the default protection afterward.
+
+## Destroy Application Infrastructure
+
+Create a saved destroy plan:
+
+```bash
+terraform -chdir=infrastructure/terraform plan \
+    -destroy \
+    -input=false \
+    -out=destroy.tfplan \
+    -var="gcp_project_id=${GCP_PROJECT_ID}" \
+    -var="environment=${DEPLOYMENT_ENVIRONMENT}" \
+    -var="container_image=unused" \
+    -var="deploy_cloud_run=true"
+```
+
+Use the original deployment's variable configuration and required
+overrides when they differ from the example.
+
+Render the plan:
+
+```bash
+terraform -chdir=infrastructure/terraform show \
+    -no-color destroy.tfplan \
+    > /tmp/{{ project_slug }}-destroy-plan.txt
+
+grep -E '^  # .* will be destroyed|^Plan:' \
+    /tmp/{{ project_slug }}-destroy-plan.txt
+```
+
+Review the complete plan. Stop if it includes resources outside the
+intended environment.
+
+If protection settings or retained artifacts require changes, resolve
+those requirements and create a new plan.
+
+Apply only the reviewed plan:
+
+```bash
+terraform -chdir=infrastructure/terraform apply \
+    -input=false destroy.tfplan
+
+terraform -chdir=infrastructure/terraform state list
+```
+
+Successful destruction leaves the application state empty.
+
+Verify the main cloud resources:
+
+```bash
+gcloud run services list \
+    --project "$GCP_PROJECT_ID" \
+    --region "$GCP_REGION"
+
+gcloud artifacts repositories list \
+    --project "$GCP_PROJECT_ID" \
+    --location "$GCP_REGION"
+
+gcloud storage buckets list \
+    --project "$GCP_PROJECT_ID"
+```
+
+Confirm that the intended application resources have been removed.
+Unrelated resources may legitimately remain.
+
+If destruction fails, inspect the current state and error before
+retrying. Do not remove the backend.
+
+## Decide Whether to Retain the Bootstrap
+
+Retain the bootstrap when:
+
+- another environment uses the state bucket;
+- another deployment uses its Workload Identity configuration;
+- the project is expected to be redeployed.
+
+Continue only after confirming that all dependent application
+environments have been destroyed.
+
+## Back Up Bootstrap State
+
+```bash
+terraform -chdir=infrastructure/terraform-bootstrap state list
+
+terraform -chdir=infrastructure/terraform-bootstrap state pull \
+    > "/tmp/{{ project_slug }}-bootstrap-before-destroy.tfstate"
+```
+
+Preserve any required remote state backups before removing the
+backend bucket.
+
+## Temporarily Remove Bootstrap Protection
+
+The bootstrap state bucket uses explicit deletion protection:
+
+```hcl
+force_destroy = false
+
+lifecycle {
+  prevent_destroy = true
+}
+```
+
+Complete teardown requires deliberate modification of:
+
+```text
+infrastructure/terraform-bootstrap/main.tf
+```
+
+First verify that the file has no unrelated modifications:
+
+```bash
+git diff HEAD -- infrastructure/terraform-bootstrap/main.tf
+```
+
+Only for approved permanent deletion, change the existing settings to:
+
+```hcl
+force_destroy = true
+
+lifecycle {
+  prevent_destroy = false
+}
+```
+
+Preserve all unrelated configuration.
+
+Do not commit these temporary changes.
+
+## Destroy Bootstrap Infrastructure
+
+Create and inspect a saved destroy plan:
+
+```bash
+terraform -chdir=infrastructure/terraform-bootstrap plan \
+    -destroy \
+    -input=false \
+    -out=bootstrap-destroy.tfplan
+
+terraform -chdir=infrastructure/terraform-bootstrap show \
+    -no-color bootstrap-destroy.tfplan \
+    > /tmp/{{ project_slug }}-bootstrap-destroy-plan.txt
+
+grep -E '^  # .* will be destroyed|^Plan:' \
+    /tmp/{{ project_slug }}-bootstrap-destroy-plan.txt
+```
+
+Review the complete plan.
+
+It should be limited to the intended state bucket, Workload Identity
+resources, deployment service account, IAM bindings and supporting
+Google APIs managed by the bootstrap module.
+
+Stop if shared resources or APIs required by other workloads
+would be removed.
+
+Apply the reviewed plan:
+
+```bash
+terraform -chdir=infrastructure/terraform-bootstrap apply \
+    -input=false bootstrap-destroy.tfplan
+
+terraform -chdir=infrastructure/terraform-bootstrap state list
+```
+
+Confirm that the bootstrap state is empty.
+
+Restore the protected source configuration. If the file contained no
+unrelated changes before teardown:
+
+```bash
+git restore -- infrastructure/terraform-bootstrap/main.tf
+
+git status --short
+
+git diff HEAD -- infrastructure/terraform-bootstrap/main.tf
+```
+
+Do not apply the restored configuration unless rebuilding the
+bootstrap is intended.
+
+## Remove GitHub Deployment Configuration
+
+After application teardown, remove the environment-specific API key:
+
+```bash
+gh secret delete API_KEY --env "$DEPLOYMENT_ENVIRONMENT"
+```
+
+Remove the optional service-name override if configured:
+
+```bash
+gh variable delete CLOUD_RUN_SERVICE_NAME \
+    --env "$DEPLOYMENT_ENVIRONMENT"
+```
+
+Repository-level variables may be removed only after all dependent
+environments have been retired.
+
+```bash
+gh variable list
+```
+
+For complete retirement, remove the applicable variables:
+
+```bash
+for variable_name in \
+    GCP_PROJECT_ID \
+    GCP_REGION \
+    ARTIFACT_REGISTRY_REPOSITORY \
+    GCP_WORKLOAD_IDENTITY_PROVIDER \
+    GCP_DEPLOY_SERVICE_ACCOUNT \
+    TF_STATE_BUCKET \
+    GCS_STORAGE_LOCATION \
+    ALLOW_UNAUTHENTICATED \
+    MLFLOW_TRACKING_URI \
+    PREFECT_API_URL
+do
+    gh variable delete "$variable_name"
+done
+```
+
+Do not remove shared configuration while another environment uses it.
+
+## Final Verification
+
+```bash
+gcloud run services list \
+    --project "$GCP_PROJECT_ID" \
+    --region "$GCP_REGION"
+
+gcloud artifacts repositories list \
+    --project "$GCP_PROJECT_ID" \
+    --location "$GCP_REGION"
+
+gcloud storage buckets list \
+    --project "$GCP_PROJECT_ID"
+
+gcloud iam service-accounts list \
+    --project "$GCP_PROJECT_ID"
+```
+
+Verify that the intended application and, where applicable, bootstrap
+resources have been removed.
+
+Terraform only destroys resources recorded in its state. Manually
+created resources and external services require separate review.
+
+Inspect the Google Cloud Billing console for unexpected remaining costs.
+
+## Local Cleanup
+
+Remove temporary plans after successful verification:
+
+```bash
+rm -f \
+    infrastructure/terraform/destroy.tfplan \
+    infrastructure/terraform-bootstrap/bootstrap-destroy.tfplan \
+    /tmp/{{ project_slug }}-destroy-plan.txt \
+    /tmp/{{ project_slug }}-bootstrap-destroy-plan.txt
+```
+
+Remove temporary state backups only after confirming that recovery
+and retention requirements have been met:
+
+```bash
+rm -f \
+    "/tmp/{{ project_slug }}-${DEPLOYMENT_ENVIRONMENT}-before-destroy.tfstate" \
+    "/tmp/{{ project_slug }}-bootstrap-before-destroy.tfstate"
+```
+
+Clear the teardown context:
+
+```bash
+unset GCP_PROJECT_ID DEPLOYMENT_ENVIRONMENT GCP_REGION \
+    TF_STATE_BUCKET ARTIFACT_BUCKET
+```
+
+Confirm that no temporary protection changes or sensitive Terraform
+artifacts will be committed.
